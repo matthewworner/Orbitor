@@ -404,6 +404,13 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         // wantsHDR defaults exposure adaptation on, which re-meters continuously as the camera sweeps
         // from black space to bright Earth — that's the "exposure hunting" jitter from the last pass.
         cameraNode.camera?.wantsExposureAdaptation = false
+
+        // Depth of field. focusDistance is updated every frame in animateOneFrame() from the same
+        // distance-to-Earth scalar the HUD altitude readout uses, so focus tracks the camera's
+        // z:3-25 flight path instead of going soft mid-shot. Conservative fStop — this is the one
+        // camera-adjacent change in this pass, kept deliberately small.
+        cameraNode.camera?.fStop = 6
+        cameraNode.camera?.apertureBladeCount = 6
         
         // Create a pivot node for orbital rotation
         // Camera will be offset from pivot, and rotating the pivot creates orbital motion
@@ -831,7 +838,8 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
                 cameraNode.position.y * cameraNode.position.y +
                 cameraNode.position.z * cameraNode.position.z
             )
-            
+            cameraNode.camera?.focusDistance = cameraDist
+
             // Convert SceneKit units to km (Earth radius = 2.0 in SceneKit, 6371km in reality)
             let altitudeKm = max(0, (cameraDist - 2.0) * 3185.5)
             let velocity = 7.8 - (altitudeKm / 20000.0)  // Approximate orbital velocity
