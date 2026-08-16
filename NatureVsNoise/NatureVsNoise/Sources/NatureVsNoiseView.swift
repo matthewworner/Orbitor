@@ -433,8 +433,14 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         cameraNode.camera?.averageGray = 0.18
         cameraNode.camera?.whitePoint = 1.0
         
-        // ponytail: bloom got halved twice and was still too bright — stop tuning it, turn it off.
-        cameraNode.camera?.bloomIntensity = 0
+        // Real bloom: threshold keeps it to near-white/emissive pixels (sun, night-lights, satellite
+        // glints) so midtones don't wash out the way flat bloomIntensity tuning did before.
+        cameraNode.camera?.bloomIntensity = 0.35
+        cameraNode.camera?.bloomThreshold = 0.95
+        cameraNode.camera?.bloomBlurRadius = 8
+        // wantsHDR defaults exposure adaptation on, which re-meters continuously as the camera sweeps
+        // from black space to bright Earth — that's the "exposure hunting" jitter from the last pass.
+        cameraNode.camera?.wantsExposureAdaptation = false
         
         // Create a pivot node for orbital rotation
         // Camera will be offset from pivot, and rotating the pivot creates orbital motion
@@ -475,6 +481,10 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         groundCameraNode.camera?.fieldOfView = 90 // Wide angle for looking up at the sky
         groundCameraNode.camera?.wantsHDR = true
         groundCameraNode.camera?.exposureOffset = 0.5 // Slightly brighter to see stars better
+        groundCameraNode.camera?.bloomIntensity = 0.35
+        groundCameraNode.camera?.bloomThreshold = 0.95
+        groundCameraNode.camera?.bloomBlurRadius = 8
+        groundCameraNode.camera?.wantsExposureAdaptation = false
         
         // Attach to Earth's surface. 
         // Earth radius is 2.0 in the scene. Cloud layer is 2.02.
