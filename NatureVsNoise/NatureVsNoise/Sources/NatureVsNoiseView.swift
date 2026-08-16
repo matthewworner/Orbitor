@@ -28,15 +28,6 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         return degrees
     }
 
-    // Metal rendering (high-performance path)
-    private var metalRenderer: MetalSatelliteRenderer?
-    private var useMetalRendering: Bool = false
-
-    /// Catalog version last uploaded to the GPU. Compared to `satelliteManager.catalogGeneration`
-    /// on each tick so the Metal swarm re-uploads when the catalog changes (initial load +
-    /// every hourly fetch), not only on the very first tick.
-    private var lastUploadedCatalogGeneration: UInt64 = .max
-
     // Feature flags
     private var featureFlags = FeatureFlags()
 
@@ -345,47 +336,19 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         #if DEBUG
         print("🚀 NatureVsNoiseView: Initialized")
         print("   Hardware: \(hardwareCapabilities)")
-        print("   Metal Rendering: \(useMetalRendering ? "ENABLED" : "DISABLED (SceneKit fallback)")")
         print("   Quality Level: \(qualityLevel)")
         #endif
     }
     
     /// Setup renderers based on feature flags
     private func setupRenderers() {
-        // ponytail: the Metal swarm path hooks in via SCNSceneRenderer.currentRenderCommandEncoder,
-        // which Apple lists as deprecated on every OS version and returns nil here on this SDK —
-        // render(into:) silently no-ops every frame, so the swarm can never actually draw. Forced
-        // off rather than chasing a dead API; SceneKit satellite rendering (native, not deprecated)
-        // is the real fix. Re-enable if/when Apple ships a supported custom-Metal-draw hook.
-        let effectiveUseMetal = false
         let effectiveToySats = FeatureFlags.enableToySats
-        
+
         logDiagnostics("RENDERER_SETUP", details: [
-            "enableSwarm": "\(effectiveUseMetal)",
             "enableToySats": "\(effectiveToySats)",
             "isFullScreen": "\(isFullScreenMode)"
         ])
-        
-        // Initialize Metal renderer if swarm is enabled
-        // Now works in full-screen via SCNSceneRendererDelegate integration
-        if effectiveUseMetal {
-            metalRenderer = MetalSatelliteRenderer.create()
-            if metalRenderer != nil {
-                useMetalRendering = true
 
-                // Configure Metal renderer for firefly swarm
-                metalRenderer?.earthPosition = SIMD3<Float>(0, 0, 0) // Earth at origin
-                metalRenderer?.showTrails = FeatureFlags.showTrails
-                metalRenderer?.trailLength = 1.5
-                metalRenderer?.setTimeAcceleration(Float(satelliteManager.timeAcceleration))
-
-                logToFile("✅ Metal renderer initialized for swarm (hybrid mode)")
-            } else {
-                logToFile("⚠️ Metal renderer creation failed - falling back to SceneKit only")
-            }
-        }
-        
-        // Initialize SceneKit renderer if toy sats are enabled
         if effectiveToySats {
             satelliteRenderer = SatelliteRenderer(scene: scene)
         }
@@ -752,49 +715,15 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
 
     private func addSatellites() {
         guard satelliteManager != nil else { return }
-        
-        // Use Metal accelerated path if available
-        if useMetalRendering, let metalRenderer = metalRenderer {
-            addSatellitesMetal(metalRenderer: metalRenderer)
-        } else {
-            addSatellitesSceneKit()
-        }
+        addSatellitesSceneKit()
     }
-    
-    /// Metal-accelerated satellite rendering (Apple Silicon)
-    private func addSatellitesMetal(metalRenderer: MetalSatelliteRenderer) {
-        guard let satelliteManager = satelliteManager else { return }
 
-        // Upload orbital elements + colors whenever the catalog version changes (initial load +
-        // every hourly fetch). The original `animationTime == 0` guard meant the GPU only ever
-        // saw the launch-time data — the swarm showed 14 satellites for the whole session.
-        let currentGeneration = satelliteManager.catalogGeneration
-        if animationTime == 0 || lastUploadedCatalogGeneration != currentGeneration {
-            let maxSatellites = qualityLevel.maxSatellites
-            let satellites = Array(satelliteManager.satellites.prefix(maxSatellites))
-            var colors: [SIMD4<Float>] = []
-            var sizesAndBrightness: [(size: Float, brightness: Float)] = []
-            colors.reserveCapacity(satellites.count)
-            sizesAndBrightness.reserveCapacity(satellites.count)
-            for satellite in satellites {
-                colors.append(satelliteManager.colorForSatellite(satellite))
-                sizesAndBrightness.append(satelliteManager.renderSizeAndBrightness(for: satellite))
-            }
-            metalRenderer.uploadSatellites(satellites, colors: colors, sizesAndBrightness: sizesAndBrightness)
-            lastUploadedCatalogGeneration = currentGeneration
-        }
-
-        // GPU propagates all positions in parallel; the Metal renderer draws the swarm
-        // (render(into:) from willRenderScene). That's the whole job in Metal mode.
-        //
-        // CRITICAL: do NOT drive the SceneKit SatelliteRenderer here. It previously rebuilt up to
-        // maxSatellites (≈5000) SCNGeometry trail objects EVERY tick — thousands of GPU-backed
-        // geometries per second that the wallpaper host never reclaimed, leaking to 23GB (OOM).
-        // Metal already owns the swarm, so the SceneKit path was pure redundant allocation.
-        metalRenderer.propagate(deltaTime: 0.1)
-    }
-    
-    /// SceneKit satellite rendering (fallback for older hardware)
+    /// SceneKit satellite rendering.
+    ///
+    /// CRITICAL: this rebuilds satellite trail geometry per tick, throttled inside SatelliteRenderer.
+    /// A prior version of this codebase ran this alongside a second (now-removed) Metal swarm
+    /// renderer with its own full-catalog upload, and the two paths' combined per-frame allocation
+    /// leaked to 23GB (OOM). Keep this the single satellite render path — don't reintroduce a second.
     private func addSatellitesSceneKit() {
         guard let satelliteManager = satelliteManager,
               let satelliteRenderer = satelliteRenderer else { return }
@@ -968,17 +897,9 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
             lastUpdateTime = time
         }
 
-        // NOTE: the Metal swarm is drawn once per frame in willRenderScene (below) for correct
-        // layering. It used to also draw here, double-encoding every frame — removed.
     }
 
-    func renderer(_ renderer: SCNSceneRenderer, willRenderScene scene: SCNScene, atTime time: TimeInterval) {
-        // Pre-render hook - Metal rendering happens here for proper layering
-        if useMetalRendering, let metalRenderer = metalRenderer, let cameraNode = cameraNode {
-            metalRenderer.render(into: renderer, camera: cameraNode)
-        }
-    }
-    
+
     private func findNearestPlanet(to position: SCNVector3) -> SCNNode? {
         // Simple heuristic based on X position
         // This relies on the linear layout of current implementation

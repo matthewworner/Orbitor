@@ -6,7 +6,6 @@ struct FeatureFlags {
     private static let maxSatelliteCountKey = "maxSatelliteCount"
     private static let enableStarfieldKey = "enableStarfield"
     private static let enableToySatsKey = "enableToySats"
-    private static let enableSwarmKey = "enableSwarm"  // Controls Metal swarm rendering
     private static let showTrailsKey = "showTrails"
     private static let enableAudioKey = "enableAudio"
 
@@ -16,7 +15,6 @@ struct FeatureFlags {
         maxSatelliteCountKey: 50,
         enableStarfieldKey: true,
         enableToySatsKey: true,
-        enableSwarmKey: true,   // Metal swarm enabled (now works in full-screen)
         showTrailsKey: true,
         enableAudioKey: false
     ]
@@ -27,7 +25,6 @@ struct FeatureFlags {
         maxSatelliteCountKey: 5000,
         enableStarfieldKey: true,
         enableToySatsKey: true,
-        enableSwarmKey: true,
         showTrailsKey: true,
         enableAudioKey: true
     ]
@@ -53,13 +50,6 @@ struct FeatureFlags {
         set { UserDefaults.standard.set(newValue, forKey: enableToySatsKey) }
     }
 
-    /// Enable Metal swarm rendering (thousands of point sprites)
-    /// This now works in full-screen mode via SceneKit delegate integration
-    static var enableSwarm: Bool {
-        get { UserDefaults.standard.bool(forKey: enableSwarmKey) }
-        set { UserDefaults.standard.set(newValue, forKey: enableSwarmKey) }
-    }
-    
     static var showTrails: Bool {
         get { UserDefaults.standard.bool(forKey: showTrailsKey) }
         set { UserDefaults.standard.set(newValue, forKey: showTrailsKey) }

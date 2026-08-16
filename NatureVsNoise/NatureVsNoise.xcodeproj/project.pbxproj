@@ -14,9 +14,7 @@
 		E01111112B5A00000000012 /* SatelliteRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01111112B5A00000000008 /* SatelliteRenderer.swift */; };
 		E01111112B5A00000000013 /* SGP4Propagator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01111112B5A00000000014 /* SGP4Propagator.swift */; };
 		E01111112B5A00000000015 /* TLEFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01111112B5A00000000016 /* TLEFetcher.swift */; };
-		E01111112B5A00000000019 /* MetalSatelliteRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01111112B5A0000000001A /* MetalSatelliteRenderer.swift */; };
 		E01111112B5A000000000B1 /* FeatureFlags.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01111112B5A0000000002F /* FeatureFlags.swift */; };
-		E01111112B5A000000000B3 /* Shaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = E01111112B5A000000000B2 /* Shaders.metal */; };
 		BDCA39D714B59410A8E879CD0 /* SatelliteClassification.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7BD4D76C8594EA5B4414D44 /* SatelliteClassification.swift */; };
 
 		E01111112B5A000000000D1 /* AudioController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01111112B5A000000000C1 /* AudioController.swift */; };
@@ -82,9 +80,7 @@
 		E01111112B5A00000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E01111112B5A00000000014 /* SGP4Propagator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SGP4Propagator.swift; sourceTree = "<group>"; };
 		E01111112B5A00000000016 /* TLEFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TLEFetcher.swift; sourceTree = "<group>"; };
-		E01111112B5A0000000001A /* MetalSatelliteRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalSatelliteRenderer.swift; sourceTree = "<group>"; };
 		E01111112B5A0000000002F /* FeatureFlags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlags.swift; sourceTree = "<group>"; };
-		E01111112B5A000000000B2 /* Shaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Shaders.metal; sourceTree = "<group>"; };
 		E01111112B5A000000000C1 /* AudioController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioController.swift; sourceTree = "<group>"; };
 		E01111112B5A000000000C2 /* ImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageLoader.swift; sourceTree = "<group>"; };
 		E01111112B5A00000000TM02 /* TextureManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextureManager.swift; sourceTree = "<group>"; };
@@ -196,8 +192,6 @@
 				AD7BD4D76C8594EA5B4414D44 /* SatelliteClassification.swift */,
 				E01111112B5A00000000014 /* SGP4Propagator.swift */,
 				E01111112B5A00000000016 /* TLEFetcher.swift */,
-				E01111112B5A0000000001A /* MetalSatelliteRenderer.swift */,
-				E01111112B5A000000000B2 /* Shaders.metal */,
 			);
 			path = Satellites;
 			sourceTree = "<group>";
@@ -361,9 +355,7 @@
 				BDCA39D714B59410A8E879CD0 /* SatelliteClassification.swift in Sources */,
 				E01111112B5A00000000013 /* SGP4Propagator.swift in Sources */,
 				E01111112B5A00000000015 /* TLEFetcher.swift in Sources */,
-				E01111112B5A00000000019 /* MetalSatelliteRenderer.swift in Sources */,
 				E01111112B5A000000000B1 /* FeatureFlags.swift in Sources */,
-				E01111112B5A000000000B3 /* Shaders.metal in Sources */,
 				E01111112B5A000000000D1 /* AudioController.swift in Sources */,
 				E01111112B5A000000000D2 /* ImageLoader.swift in Sources */,
 				E01111112B5A00000000TM01 /* TextureManager.swift in Sources */,

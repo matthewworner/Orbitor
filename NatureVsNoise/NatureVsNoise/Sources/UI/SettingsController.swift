@@ -124,7 +124,6 @@ class SettingsController: NSObject {
             cb.target = self; cb.action = action
             addRow(cb, height: 22, gap: 6)
         }
-        addToggle("Satellite Swarm (Metal)", FeatureFlags.enableSwarm, #selector(toggleMetal(_:)))
         addToggle("Motion Trails", FeatureFlags.showTrails, #selector(toggleTrails(_:)))
         addToggle("Starfield", FeatureFlags.enableStarfield, #selector(toggleStarfield(_:)))
         addToggle("Hero Satellites (3D models)", FeatureFlags.enableToySats, #selector(toggleToySats(_:)))
@@ -178,10 +177,6 @@ class SettingsController: NSObject {
         FeatureFlags.enableToySats = (sender.state == .on)
     }
     
-    @objc private func toggleMetal(_ sender: NSButton) {
-        FeatureFlags.enableSwarm = (sender.state == .on)
-    }
-    
     @objc private func toggleTrails(_ sender: NSButton) {
         FeatureFlags.showTrails = (sender.state == .on)
     }
@@ -216,7 +211,6 @@ class SettingsController: NSObject {
         case 2: // Cinematic — everything on
             FeatureFlags.applyFullPreset()
         default: // Balanced
-            FeatureFlags.enableSwarm = true
             FeatureFlags.showTrails = true
             FeatureFlags.enableStarfield = true
             FeatureFlags.enableToySats = true

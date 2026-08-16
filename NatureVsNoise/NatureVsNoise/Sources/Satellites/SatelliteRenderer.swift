@@ -21,8 +21,6 @@ class SatelliteRenderer {
 
     // Templates for different satellite types
     private var activeSatelliteTemplate: SCNNode?
-    private var debrisTemplate: SCNNode?
-    private var starlinkTemplate: SCNNode?
     private var heroModels: [String: SCNNode] = [:]
     
     // Trail system
@@ -65,8 +63,6 @@ class SatelliteRenderer {
     
     private func setupTemplates() {
         activeSatelliteTemplate = generateActiveSatelliteTemplate()
-        debrisTemplate = generateDebrisTemplate()
-        starlinkTemplate = generateStarlinkTemplate()
     }
     
     private func loadHeroModels() {
@@ -476,12 +472,20 @@ class SatelliteRenderer {
         node.enumerateChildNodes { child, _ in
             if let geometry = child.geometry {
                 for material in geometry.materials {
+                    // Glow-sprite billboards carry their color in `multiply` so the soft radial-alpha
+                    // texture in `diffuse` survives recoloring instead of being overwritten by a flat
+                    // classColor fill — roughness/emission aging is meaningless for a constant-lit sprite.
+                    if material.name == "GlowSprite" {
+                        material.multiply.contents = classColor
+                        continue
+                    }
+
                     // Only apply flat roughness if it's NOT a complex texture map
                     // Otherwise we destroy the detailed PBR textures from the GLB
                     if !(material.roughness.contents is NSImage) && !(material.roughness.contents is NSString) {
                         material.roughness.contents = roughness
                     }
-                    
+
                     if material.emission.intensity > 0.05 { // Don't add emission to everything, only stuff that glows
                         material.emission.intensity = emissionIntensity
                     }
@@ -493,90 +497,42 @@ class SatelliteRenderer {
     }
     
     // MARK: - Template Generation
-    
+
+    /// Camera-facing glow sprite: a soft radial-alpha texture on a billboarded SCNPlane, additively
+    /// blended. Replaces the old blocky box/wing/dish geometry — reads as a glowing point up close
+    /// instead of a toy satellite, and benefits from bloom automatically since it's a normal SceneKit
+    /// draw. Color comes from `multiply` (see applyMaterialAging) so classification tinting survives.
     private func generateActiveSatelliteTemplate() -> SCNNode {
         let node = SCNNode()
-        node.scale = SCNVector3(0.035, 0.035, 0.035) // ponytail: was 0.15→0.07
 
-        let body = SCNBox(width: 1.0, height: 0.6, length: 0.6, chamferRadius: 0.05)
-        body.materials = [MaterialFactory.goldCached]
-        let bodyNode = SCNNode(geometry: body)
-        node.addChildNode(bodyNode)
+        let plane = SCNPlane(width: 0.12, height: 0.12)
+        let material = SCNMaterial()
+        material.name = "GlowSprite"
+        material.lightingModel = .constant
+        material.diffuse.contents = SatelliteRenderer.glowSpriteTexture
+        material.blendMode = .add
+        material.writesToDepthBuffer = false
+        plane.materials = [material]
 
-        let mainWing = createPanelGeometry(width: 4.0, height: 0.5)
-        let mainWingNode = SCNNode(geometry: mainWing)
-        mainWingNode.position = SCNVector3(0, 1.8, 0)
-        node.addChildNode(mainWingNode)
-
-        let crossWing = createPanelGeometry(width: 2.0, height: 0.4)
-        let crossWingNode = SCNNode(geometry: crossWing)
-        crossWingNode.position = SCNVector3(0, -1.2, 0)
-        crossWingNode.eulerAngles.z = .pi / 2
-        node.addChildNode(crossWingNode)
-
-        let dish = SCNCone(topRadius: 0.4, bottomRadius: 0.05, height: 0.3)
-        dish.materials = [MaterialFactory.whiteCached]
-        let dishNode = SCNNode(geometry: dish)
-        dishNode.position = SCNVector3(0.6, 0.2, 0.35)
-        dishNode.eulerAngles.x = .pi / 6
-        node.addChildNode(dishNode)
+        let spriteNode = SCNNode(geometry: plane)
+        spriteNode.constraints = [SCNBillboardConstraint()]
+        node.addChildNode(spriteNode)
 
         return node
     }
-    
-    private func generateDebrisTemplate() -> SCNNode {
-        let node = SCNNode()
-        node.scale = SCNVector3(0.025, 0.025, 0.025) // ponytail: was 0.1→0.05
-        
-        // Irregular chunk - use multiple small boxes
-        for _ in 0..<3 {
-            let chunk = SCNBox(
-                width: CGFloat.random(in: 0.3...1.0),
-                height: CGFloat.random(in: 0.2...0.8),
-                length: CGFloat.random(in: 0.2...0.6),
-                chamferRadius: 0.05
-            )
-            chunk.materials = [MaterialFactory.metalCached]
-            let chunkNode = SCNNode(geometry: chunk)
-            chunkNode.position = SCNVector3(
-                CGFloat.random(in: -0.3...0.3),
-                CGFloat.random(in: -0.3...0.3),
-                CGFloat.random(in: -0.3...0.3)
-            )
-            chunkNode.eulerAngles = SCNVector3(
-                CGFloat.random(in: 0...(.pi * 2)),
-                CGFloat.random(in: 0...(.pi * 2)),
-                CGFloat.random(in: 0...(.pi * 2))
-            )
-            node.addChildNode(chunkNode)
-        }
-        
-        return node
-    }
-    
-    private func generateStarlinkTemplate() -> SCNNode {
-        let node = SCNNode()
-        node.scale = SCNVector3(0.02, 0.02, 0.02) // ponytail: was 0.08→0.04
-        
-        // Starlink "pizza box" design - flat rectangular body
-        let body = SCNBox(width: 2.0, height: 0.1, length: 1.0, chamferRadius: 0.02)
-        body.materials = [MaterialFactory.whiteCached]
-        let bodyNode = SCNNode(geometry: body)
-        node.addChildNode(bodyNode)
-        
-        // Single large solar panel
-        let panel = SCNBox(width: 3.0, height: 0.02, length: 1.0, chamferRadius: 0.01)
-        panel.materials = [MaterialFactory.solarPanelCached]
-        let panelNode = SCNNode(geometry: panel)
-        panelNode.position = SCNVector3(0, 0.5, 0)
-        node.addChildNode(panelNode)
-        
-        return node
-    }
-    
-    private func createPanelGeometry(width: CGFloat, height: CGFloat) -> SCNGeometry {
-        let box = SCNBox(width: width, height: height, length: 0.05, chamferRadius: 0.01)
-        box.materials = [MaterialFactory.solarPanelCached]
-        return box
-    }
+
+    /// Soft white radial gradient, opaque center fading to transparent edge. Generated once and
+    /// shared by every satellite instance (colored per-instance via `multiply`).
+    private static let glowSpriteTexture: NSImage = {
+        let size = NSSize(width: 64, height: 64)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        let center = NSPoint(x: size.width / 2, y: size.height / 2)
+        NSGradient(colors: [
+            NSColor(white: 1.0, alpha: 1.0),
+            NSColor(white: 1.0, alpha: 0.0)
+        ])?.draw(fromCenter: center, radius: 0, toCenter: center, radius: size.width / 2, options: [])
+        image.unlockFocus()
+        return image
+    }()
 }
