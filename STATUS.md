@@ -1,10 +1,70 @@
 # Screensaver - Status
 
 ## Stage
-**Active** (2026-08-08) — satellite rendering fixed end-to-end (Metal → SceneKit switch, colors,
-count, sun brightness, camera). Branch `astra-hud-redesign`. Verified live via System Settings →
-Screen Saver → Nature vs Noise → Preview (this environment has no Screen Recording permission for
-automated screenshots, so verification was interactive with the user, not scripted).
+**Active** (2026-08-16) — phased visual overhaul shipped on branch `visual-overhaul` (7 commits,
+based on `astra-hud-redesign`@5eaabc9): real bloom, HDRI lighting, Earth atmosphere glow, satellite
+glow-sprite billboards (dead Metal renderer deleted), particle-system starfield, depth of field.
+Builds green; spot-checked live by the user, who caught one bug (satellites rendering as plain
+white blobs) that's since been fixed. See "2026-08-16 — phased visual overhaul" below.
+
+## 2026-08-16 — phased visual overhaul (bloom, HDRI, atmosphere, satellites, starfield, DOF)
+
+After the cinematic-pass failure documented below, re-approached as six independent,
+build-verified, git-committed phases on a new `visual-overhaul` branch instead of one big rewrite —
+explicitly to avoid repeating that failure's mistakes (no SCNShaderModifier/GLSL, no new first-use
+Metal integration points, minimal camera changes done last and most scrutinized).
+
+1. **Real bloom + exposure lock** (49dfb28) — `bloomIntensity`/`bloomThreshold`/`bloomBlurRadius`
+   replace the disabled `bloomIntensity = 0`; `wantsExposureAdaptation = false` on both cameras
+   removes the exposure-hunting jitter `wantsHDR` causes by default (the direct fix for the earlier
+   failure's jitter symptom).
+2. **Real HDRI lighting environment** (1a45bc6) — `lightingEnvironment.contents` now loads the
+   already-bundled `starfield_8k.jpg` (was sitting unused in the Xcode project) instead of a flat
+   grey color, so PBR planet/satellite materials get real specular reflections. Grey fallback kept
+   for the load-failure case.
+3. **Earth atmosphere/limb glow** (ea4ce75) — two-shell additive blue halo around Earth, reusing
+   the Sun-corona glow-shell idiom already in this file. No shader modifiers.
+4. **Satellite glow-sprite billboards + dead Metal renderer deleted** (af0a8b7, bug fix 9e0447b) —
+   generic satellites are now a billboarded (`SCNBillboardConstraint`), additively-blended glow
+   sprite instead of blocky box/wing/dish geometry — picks up bloom automatically. Deleted
+   `MetalSatelliteRenderer.swift` + `Shaders.metal` outright: their integration point
+   (`SCNSceneRenderer.currentRenderCommandEncoder`) is deprecated and returns `nil` on this SDK, so
+   the path was already 100% dead code (`effectiveUseMetal` hardcoded `false`), not a fixable bug.
+   Removed every dead call site and the "Satellite Swarm (Metal)" settings toggle, which flipped a
+   flag nothing read. Also deleted `debrisTemplate`/`starlinkTemplate` — generated but never
+   actually applied by the render loop; only `activeSatelliteTemplate` was ever cloned.
+   **Bug found live:** the first version colored sprites via `material.multiply`, which doesn't
+   actually tint a constant-lit + additively-blended sprite — every satellite rendered as a plain
+   white blob regardless of classification. Fixed by switching to the emission-carries-color
+   pattern already proven by the Sun corona / Earth atmosphere shells (9e0447b).
+5. **Starfield → `SCNParticleSystem`** (83d46ec) — replaced ~5000 individual `SCNSphere` mesh nodes
+   with one particle system: same random sphere-surface distribution, one-time birth burst, native
+   per-particle twinkle via `propertyControllers[.opacity]`.
+6. **Depth of field** (74ee7e2) — `fStop`/`apertureBladeCount` on the main camera;
+   `focusDistance` driven every frame from the same distance-to-Earth scalar the HUD altitude
+   readout already computes, so focus tracks the camera's z:3-25 flight path instead of statically
+   going soft mid-shot.
+
+All six phases build clean (`xcodebuild ... Release`) and were reinstalled to
+`~/Library/Screen Savers/NatureVsNoise.saver` after each change. Verification was a spot-check
+against the running screensaver rather than a scripted screenshot loop — this environment has no
+reliable way to drive System Settings without taking over the user's own desktop, so live-preview
+checks are the user's own eyes. The white-blob bug above was caught and fixed this way, same
+session.
+
+**Not yet done:** a sustained multi-minute run with Activity Monitor open (the bar Phase 5's own
+plan set, given this project's prior 23GB memory-leak history — see 2026-06-16 below) and a
+full-loop watch of the depth-of-field phase specifically, the change closest in spirit to the
+camera/exposure jitter that caused the earlier failure. Plan file (local, not in repo):
+`/Users/pro/.claude/plans/i-saw-you-have-distributed-lemon.md`.
+
+## 2026-08-16 — cinematic visual overhaul failed; code reverted
+
+An agent-written four-frame cinematic pass (atmosphere limb, 5k point-cloud swarm, HUD that
+recedes, ShotDirector) was implemented on this branch, then patched for purple Earth, camera
+scale, and jitter. Preview never matched the spec. The user rejected the result. All of that
+work has been discarded; `Atmosphere.swift` / `SwarmCloud.swift` / HUDAct / camera-hold are
+gone. Failure record: [`docs/VISUAL_OVERHAUL.md`](docs/VISUAL_OVERHAUL.md).
 
 ## 2026-08-08 — Satellite swarm was never rendering; full render pipeline pass
 

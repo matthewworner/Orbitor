@@ -2,6 +2,49 @@
 
 All notable changes to Nature vs Noise Screensaver.
 
+## [2026-08-16] - Visual overhaul: bloom, HDRI lighting, atmosphere, satellite glow sprites, particle starfield, depth of field
+
+Phased native-SceneKit visual pass on a new `visual-overhaul` branch (off `astra-hud-redesign`),
+structured as six independently-committed, build-verified steps specifically to avoid repeating an
+earlier same-day cinematic-pass failure (purple Earth from a GLSL SceneKit shader modifier, a
+camera binding that silently didn't apply, exposure/motion jitter — see `docs/VISUAL_OVERHAUL.md`).
+
+- **Bloom + exposure lock.** Real `bloomIntensity`/`bloomThreshold`/`bloomBlurRadius` replace the
+  previously-disabled bloom; `wantsExposureAdaptation = false` on both cameras removes the
+  continuous re-metering `wantsHDR` turns on by default — the direct fix for the exposure-hunting
+  jitter from the earlier failed attempt.
+- **HDRI lighting environment.** `scene.lightingEnvironment.contents` now loads the already-bundled
+  `starfield_8k.jpg` (was sitting unused in the Xcode project) instead of a flat grey color, so PBR
+  planet and satellite materials get real specular reflections.
+- **Earth atmosphere/limb glow.** Two-shell additive blue halo, reusing the Sun-corona glow-shell
+  idiom already shipping in this file — no shader modifiers.
+- **Satellite rendering: glow-sprite billboards, dead code deleted.** Generic satellites (previously
+  blocky `SCNBox`/`SCNCone` geometry) are now a single billboarded (`SCNBillboardConstraint`),
+  additively-blended glow sprite that picks up bloom automatically. Deleted
+  `MetalSatelliteRenderer.swift` and `Shaders.metal` outright — their integration point
+  (`SCNSceneRenderer.currentRenderCommandEncoder`) is deprecated and returns `nil` on this SDK, so
+  the path was 100% dead code (`effectiveUseMetal` was hardcoded `false`), not a fixable bug. Also
+  removed every dead call site, the "Satellite Swarm (Metal)" settings toggle (flipped a flag
+  nothing read), and `debrisTemplate`/`starlinkTemplate` (generated but never actually applied by
+  the render loop — only the active-satellite template was ever cloned).
+- **Starfield → `SCNParticleSystem`.** Replaced ~5000 individual `SCNSphere`+`SCNMaterial` nodes
+  with one particle system: same random sphere-surface distribution, one-time birth burst, native
+  per-particle twinkle via `propertyControllers[.opacity]`.
+- **Depth of field.** `fStop`/`apertureBladeCount` on the main camera; `focusDistance` driven every
+  frame from the same distance-to-Earth scalar the HUD altitude readout already computes, so focus
+  tracks the camera's z:3-25 flight path instead of statically going soft mid-shot.
+
+**Bug found and fixed live:** the first satellite glow-sprite version colored via
+`material.multiply`, which doesn't actually tint a constant-lit, additively-blended sprite — every
+satellite rendered as a plain white blob regardless of classification. Fixed by switching to the
+emission-carries-color pattern already proven by the Sun corona / Earth atmosphere shells.
+
+All phases build green (`xcodebuild ... Release`) and were reinstalled to
+`~/Library/Screen Savers/NatureVsNoise.saver` after each change; verified via spot-check against
+the running screensaver, not a scripted screenshot loop. Not yet done: a sustained multi-minute run
+with Activity Monitor open (given this project's prior 23GB leak history) and a full-loop watch of
+the depth-of-field phase specifically.
+
 ## [2026-08-08] - Satellite swarm rendering: root cause + full pipeline pass
 
 The satellite swarm never rendered, full stop. The `satelliteVertex`/

@@ -38,6 +38,7 @@ looking for *anything* written down.
 
 | Doc | Purpose |
 |:---|:---|
+| [`VISUAL_OVERHAUL.md`](VISUAL_OVERHAUL.md) | **Failed attempt** (2026-08-16) — cinematic pass was reverted; do not re-apply. |
 | [`ASTRA_HUD.md`](ASTRA_HUD.md) | HUD design reference — tokens, components, fonts, layout |
 | [`STITCH_PROMPTS.md`](STITCH_PROMPTS.md) | Google Stitch prompts + base objects used to design the HUD |
 | [`stitch-base/`](stitch-base/) | Stitch source/output assets (screenshots, base files) |

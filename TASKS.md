@@ -1,5 +1,28 @@
 # Tasks
 
+## ✅ 2026-08-16 — phased visual overhaul (bloom/HDRI/atmosphere/satellites/starfield/DOF)
+- [x] Real bloom + locked exposure adaptation, both cameras (49dfb28)
+- [x] Real HDRI lighting environment via the already-bundled `starfield_8k` texture (1a45bc6)
+- [x] Earth atmosphere/limb glow shell, reusing the Sun-corona idiom (ea4ce75)
+- [x] Satellite glow-sprite billboards; deleted dead `MetalSatelliteRenderer`/`Shaders.metal` +
+      unused `debrisTemplate`/`starlinkTemplate` + the fake "Satellite Swarm (Metal)" toggle (af0a8b7)
+- [x] Fixed satellites rendering as plain white blobs — `multiply` doesn't tint a constant-lit
+      additive sprite; switched to `emission` for color (9e0447b)
+- [x] Starfield: ~5000 individual mesh nodes → one `SCNParticleSystem` with per-particle twinkle (83d46ec)
+- [x] Depth of field on the main camera, `focusDistance` driven from the live camera-to-Earth
+      distance already computed for the HUD altitude readout (74ee7e2)
+- [ ] Sustained multi-minute live run with Activity Monitor open — Phase 5's own verification bar,
+      given the project's prior 23GB leak history; not yet done
+- [ ] Full-loop live watch of the depth-of-field phase specifically — the change closest in spirit
+      to the camera/exposure jitter that caused the earlier reverted attempt; spot-checked only
+- All work on branch `visual-overhaul` (based on `astra-hud-redesign`@5eaabc9), 7 commits, green build.
+
+## ❌ 2026-08-16 — visual overhaul reverted (do not resume from that branch of work)
+- [x] Discarded uncommitted Atmosphere / SwarmCloud / HUDAct / camera-hold work.
+- [x] Recorded the failure in `docs/VISUAL_OVERHAUL.md` and `STATUS.md`.
+- Preview of that pass did not impress (purple Earth, wrong scale, jitter). Shipping code is
+  again the 2026-08-08 SceneKit swarm + Astra HUD.
+
 ## ✅ 2026-08-08 — satellite swarm never rendered; full pipeline pass
 - [x] Root cause: `SCNSceneRenderer.currentRenderCommandEncoder` (deprecated on every OS version)
       returns `nil` from `willRenderScene` on this SDK — Metal swarm's `render(into:)` guard
