@@ -577,7 +577,41 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         let rotation = SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2, z: 0, duration: 55)
         cloudNode.runAction(SCNAction.repeatForever(rotation))
     }
-    
+
+    // Atmosphere/limb glow: same additive glow-shell idiom as the Sun's corona, just smaller and blue.
+    // Cloud shell sits at 2.02 — inner radius keeps margin from it to avoid z-fighting flicker.
+    private func addEarthAtmosphere(parent: SCNNode) {
+        let innerGeo = SCNSphere(radius: 2.08)
+        innerGeo.segmentCount = 96
+        let innerMat = SCNMaterial()
+        innerMat.diffuse.contents = NSColor.clear
+        innerMat.emission.contents = NSColor(red: 0.4, green: 0.7, blue: 1.0, alpha: 1.0)
+        innerMat.transparencyMode = .aOne
+        innerMat.transparent.contents = NSColor(white: 1.0, alpha: 0.12)
+        innerMat.isDoubleSided = false
+        innerMat.cullMode = .back
+        innerMat.lightingModel = .constant
+        innerGeo.materials = [innerMat]
+        let innerNode = SCNNode(geometry: innerGeo)
+        innerNode.opacity = 0.35
+        parent.addChildNode(innerNode)
+
+        let outerGeo = SCNSphere(radius: 2.25)
+        outerGeo.segmentCount = 96
+        let outerMat = SCNMaterial()
+        outerMat.diffuse.contents = NSColor.clear
+        outerMat.emission.contents = NSColor(red: 0.3, green: 0.6, blue: 1.0, alpha: 1.0)
+        outerMat.transparencyMode = .aOne
+        outerMat.transparent.contents = NSColor(white: 1.0, alpha: 0.05)
+        outerMat.isDoubleSided = false
+        outerMat.cullMode = .back
+        outerMat.lightingModel = .constant
+        outerGeo.materials = [outerMat]
+        let outerNode = SCNNode(geometry: outerGeo)
+        outerNode.opacity = 0.2
+        parent.addChildNode(outerNode)
+    }
+
 
     // MARK: - Solar System
     
@@ -639,6 +673,7 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
             if planetData.name == "Earth" {
                 planetNode.position = SCNVector3(0, 0, 0)
                 addEarthClouds(parent: planetNode, cloudTexture: TextureManager.shared.load(named: "earth_8k_clouds"))
+                addEarthAtmosphere(parent: planetNode)
                 earthNode = planetNode
             }
             
