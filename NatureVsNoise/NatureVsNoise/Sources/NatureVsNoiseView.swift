@@ -457,10 +457,11 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         logToFile("Camera initial position - Pivot: \(cameraPivot.position), Camera: \(cameraNode.position)")
         
         // PBR Lighting Environment
-        // SceneKit requires a valid lighting environment for PBR, but large 8-bit NSImages can fail causing black screens.
-        // Using a solid mid-grey color ensures all PBR metallic materials (satellites) reflect light safely.
-        scene.lightingEnvironment.contents = NSColor(white: 0.3, alpha: 1.0)
-        scene.lightingEnvironment.intensity = 2.0
+        // Real HDRI so PBR materials (planets, satellite hero models) get real reflections instead of
+        // a flat color. Falls back to the old solid grey if the texture fails to load — large 8-bit
+        // NSImages can fail and blacken the screen, so the fallback is a real safety net, not overcaution.
+        scene.lightingEnvironment.contents = TextureManager.shared.load(named: "starfield_8k") ?? NSColor(white: 0.3, alpha: 1.0)
+        scene.lightingEnvironment.intensity = 1.0
         
         // Minimal ambient light fill (for shadowed sides of planets)
         let ambientLight = SCNNode()
