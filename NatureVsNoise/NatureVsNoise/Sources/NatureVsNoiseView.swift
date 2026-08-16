@@ -664,52 +664,56 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         backgroundNode.name = "Background"
         scene.rootNode.addChildNode(backgroundNode)
         
-        // Create procedural stars as small emissive spheres
+        // Stars: one particle system instead of ~5000 individual SCNSphere mesh nodes — same random
+        // sphere-surface distribution as before, far fewer draw calls, and native per-particle twinkle.
+        let stars = SCNParticleSystem()
+        stars.emitterShape = SCNSphere(radius: 4000)
+        stars.birthLocation = .surface
+        stars.loops = false
+        stars.emissionDuration = 1
+        stars.birthRate = 5000
+        // Long, jittered lifespan so stars persist for the screensaver's run and desync their
+        // twinkle phase (the property controller animation is expressed over each particle's own
+        // life fraction, so variation in life length staggers the cycle across particles).
+        stars.particleLifeSpan = 1_000_000
+        stars.particleLifeSpanVariation = 200_000
+        stars.particleSize = 1.2
+        stars.particleSizeVariation = 0.8
+        stars.particleColor = NSColor.white
+        stars.particleColorVariation = SCNVector4(0.1, 0.1, 0.05, 0) // white to blue-white to yellow-white
+        stars.particleImage = NatureVsNoiseView.starGlowTexture
+        stars.blendMode = .additive
+        stars.isAffectedByGravity = false
+        stars.sortingMode = .none
+
+        let twinkle = CAKeyframeAnimation(keyPath: "opacity")
+        twinkle.values = [1.0, 0.35, 1.0]
+        twinkle.keyTimes = [0, 0.5, 1]
+        twinkle.duration = 3.0
+        twinkle.repeatCount = .greatestFiniteMagnitude
+        stars.propertyControllers = [.opacity: SCNParticlePropertyController(animation: twinkle)]
+
         let starContainer = SCNNode()
         starContainer.name = "Starfield"
-        
-        // Generate random stars
-        let starCount = 5000 // Increased from 2000 for better density
-        let starRadius: CGFloat = 0.5
-        let fieldRadius: Float = 4000
-        
-        for _ in 0..<starCount {
-            // Random position on sphere surface
-            let theta = Float.random(in: 0...(2 * .pi))
-            let phi = acos(Float.random(in: -1...1))
-            
-            let x = fieldRadius * sin(phi) * cos(theta)
-            let y = fieldRadius * sin(phi) * sin(theta)
-            let z = fieldRadius * cos(phi)
-            
-            // Random star size and brightness
-            let size = CGFloat.random(in: 0.3...1.5) * starRadius
-            let brightness = CGFloat.random(in: 0.3...1.0)
-            
-            let starGeometry = SCNSphere(radius: size)
-            starGeometry.segmentCount = 6
-            
-            let starMaterial = SCNMaterial()
-            // Slight color variation (white to blue-white to yellow-white)
-            let colorVariation = CGFloat.random(in: -0.1...0.1)
-            starMaterial.emission.contents = NSColor(
-                red: 1.0 + colorVariation,
-                green: 1.0 + colorVariation,
-                blue: 1.0 - colorVariation * 0.5,
-                alpha: 1.0
-            )
-            starMaterial.emission.intensity = brightness
-            starMaterial.lightingModel = .constant
-            
-            starGeometry.materials = [starMaterial]
-            
-            let starNode = SCNNode(geometry: starGeometry)
-            starNode.position = SCNVector3(x: CGFloat(x), y: CGFloat(y), z: CGFloat(z))
-            starContainer.addChildNode(starNode)
-        }
-        
+        starContainer.addParticleSystem(stars)
         scene.rootNode.addChildNode(starContainer)
     }
+
+    /// Soft white radial gradient shared by every star particle — same generation technique as the
+    /// satellite glow sprite (SatelliteRenderer.glowSpriteTexture), duplicated locally to keep the
+    /// two renderers independent.
+    private static let starGlowTexture: NSImage = {
+        let size = NSSize(width: 32, height: 32)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        let center = NSPoint(x: size.width / 2, y: size.height / 2)
+        NSGradient(colors: [
+            NSColor(white: 1.0, alpha: 1.0),
+            NSColor(white: 1.0, alpha: 0.0)
+        ])?.draw(fromCenter: center, radius: 0, toCenter: center, radius: size.width / 2, options: [])
+        image.unlockFocus()
+        return image
+    }()
 
     // MARK: - Satellites
 
