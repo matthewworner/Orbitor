@@ -472,11 +472,12 @@ class SatelliteRenderer {
         node.enumerateChildNodes { child, _ in
             if let geometry = child.geometry {
                 for material in geometry.materials {
-                    // Glow-sprite billboards carry their color in `multiply` so the soft radial-alpha
-                    // texture in `diffuse` survives recoloring instead of being overwritten by a flat
-                    // classColor fill — roughness/emission aging is meaningless for a constant-lit sprite.
+                    // Glow-sprite billboards carry their color in `emission` (diffuse stays clear,
+                    // shape/falloff comes from `transparent`'s alpha channel) — same idiom as the
+                    // Sun corona / Earth atmosphere shells elsewhere in this codebase. Roughness/aging
+                    // is meaningless for a constant-lit sprite.
                     if material.name == "GlowSprite" {
-                        material.multiply.contents = classColor
+                        material.emission.contents = classColor
                         continue
                     }
 
@@ -501,7 +502,9 @@ class SatelliteRenderer {
     /// Camera-facing glow sprite: a soft radial-alpha texture on a billboarded SCNPlane, additively
     /// blended. Replaces the old blocky box/wing/dish geometry — reads as a glowing point up close
     /// instead of a toy satellite, and benefits from bloom automatically since it's a normal SceneKit
-    /// draw. Color comes from `multiply` (see applyMaterialAging) so classification tinting survives.
+    /// draw. diffuse stays clear; the texture's alpha (via `transparent` + `.aOne`) shapes the dot and
+    /// `emission` (see applyMaterialAging) carries the classification color — same additive-glow-shell
+    /// idiom as the Sun corona / Earth atmosphere in NatureVsNoiseView.
     private func generateActiveSatelliteTemplate() -> SCNNode {
         let node = SCNNode()
 
@@ -509,7 +512,10 @@ class SatelliteRenderer {
         let material = SCNMaterial()
         material.name = "GlowSprite"
         material.lightingModel = .constant
-        material.diffuse.contents = SatelliteRenderer.glowSpriteTexture
+        material.diffuse.contents = NSColor.clear
+        material.transparencyMode = .aOne
+        material.transparent.contents = SatelliteRenderer.glowSpriteTexture
+        material.emission.contents = NSColor.white
         material.blendMode = .add
         material.writesToDepthBuffer = false
         plane.materials = [material]
@@ -521,8 +527,9 @@ class SatelliteRenderer {
         return node
     }
 
-    /// Soft white radial gradient, opaque center fading to transparent edge. Generated once and
-    /// shared by every satellite instance (colored per-instance via `multiply`).
+    /// Soft white radial gradient (color in RGB is irrelevant here — only its alpha channel is read,
+    /// via `transparent` + `.aOne` — to shape the dot). Generated once and shared by every satellite
+    /// instance; classification color is applied per-instance to `emission` instead.
     private static let glowSpriteTexture: NSImage = {
         let size = NSSize(width: 64, height: 64)
         let image = NSImage(size: size)
