@@ -19,6 +19,9 @@ All notable changes to Nature vs Noise Screensaver.
 - **README for visitors:** screenshots, download-and-double-click install, build-from-source steps
   that work on macOS 26.5 (unsigned build + `codesign` with your own Apple Development cert),
   update/remove steps. Version 1.3.0. Release steps in DEPLOYMENT.md.
+- **v1.3.0 released on GitHub**, Developer ID signed and notarised. `scripts/release.sh` signs with
+  the team's cloud-managed Developer ID certificate via Xcode's export (no local key needed) and
+  notarises with the `asc` API key.
 
 ## [2026-12-05 late] - The swarm no longer shrinks to 2,695
 

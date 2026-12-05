@@ -1,47 +1,66 @@
 # Nature's Calm vs. Humanity's Noise
 
+**A free screensaver for Mac that shows every catalogued object orbiting Earth: all 34,408 of them.**
+
 ![Sunrise over Earth through a band of satellites and debris](docs/screenshots/sunrise.jpg)
 
-A macOS screensaver that sets the calm of the solar system against the swarm we have put around
-Earth. It draws **every catalogued object still in orbit, about 34,400 of them**, around a
-real-time, sunlit Earth, with the Sun and the planets where they really are in the sky.
+## Install
 
-- **18,483** fly their published orbits (CelesTrak, refreshed every couple of hours).
-- **15,925** more have no public orbit, so they are placed from the catalogue at their real
-  altitude and tilt, with their position along the orbit estimated. The screen says so.
-- **Debris now outnumbers working satellites**: 17,463 dead satellites, rocket bodies and
-  fragments against 16,945 working craft.
-- Not shown: the ~1.2 million fragments of 1 to 10 cm that are too small to track (ESA estimate).
+### [⬇ Download for Mac (NatureVsNoise.saver.zip)](https://github.com/matthewworner/Orbitor/releases/latest/download/NatureVsNoise.saver.zip)
+
+macOS 13 Ventura or later · 38 MB · signed and notarised by Apple
+
+1. **Unzip it.** Double-click the downloaded zip (Safari unzips it for you). You get
+   `NatureVsNoise.saver`.
+2. **Double-click `NatureVsNoise.saver`** and click **Install**.
+3. **Pick it.** System Settings opens on Screen Saver. Scroll down to **Other**, click
+   **Nature vs Noise**, then **Preview** to watch it straight away.
+
+That's all. The first time it runs it downloads the latest orbits (a few MB); with no internet
+it uses the copy of the catalogue that comes inside it.
+
+<details>
+<summary><b>Updating, removing, or it doesn't show up</b></summary>
+
+- **Update:** download the new version and double-click it again; choose **Replace**. If the old
+  version keeps playing, open Terminal and run `killall legacyScreenSaver` (or log out and back in).
+- **Remove:** System Settings → Screen Saver, Control-click the Nature vs Noise thumbnail →
+  **Delete "Nature vs Noise"**.
+- **Not in the list?** Check it's in your Library: Finder → Go → Go to Folder… →
+  `~/Library/Screen Savers`. If `NatureVsNoise.saver` is there, log out and back in.
+
+</details>
+
+## What you're looking at
 
 | | |
 |:---:|:---:|
 | ![Night side of Earth inside the swarm, 34,408 objects](docs/screenshots/night-side.jpg) | ![Jupiter and Mars rising over the swarm](docs/screenshots/jupiter-mars.jpg) |
+| The night side, city lights and the swarm | Jupiter and Mars, where they really are tonight |
 
-## Install
+- **Every catalogued object still in orbit.** 18,483 fly their published orbits from CelesTrak,
+  refreshed every couple of hours. 15,925 more have no public orbit, so they are placed from the
+  catalogue at their real altitude and tilt, with their spot along the orbit estimated. The screen
+  says so.
+- **Debris now outnumbers working satellites:** 17,463 dead satellites, spent rocket bodies and
+  fragments against 16,945 working craft. Blue dots are Starlink, red is debris, white is
+  everything else still working. Not shown: about 1.2 million fragments of 1 to 10 cm, too small
+  to track (ESA estimate).
+- **The real sky, in real time.** It starts at the actual date and time: Earth turned the right
+  way, the Sun where it really is, day and night where they really are. Then the clock runs
+  100× faster.
+- **The planets where they really are,** each lit from its own side, so a crescent Venus is a
+  crescent and Saturn's rings tilt as they really do right now.
+- **A slow camera loop** of about four minutes: dusk, sunrise through the swarm, a planet rising
+  over Earth (a different one each time), over the pole, and a wide view out to the
+  geostationary ring.
+- **A mission-control display** with a live clock, the counts, a colour key and a line of facts.
+  It runs smoothly: all 34,408 objects move on the graphics chip for about 30% of one CPU core.
 
-**Needs macOS 13 or later.** Apple silicon recommended; Intel Macs with Metal work too.
+<details>
+<summary><b>Build it yourself from source</b></summary>
 
-1. Download **`NatureVsNoise.saver.zip`** from the
-   [latest release](https://github.com/matthewworner/Orbitor/releases/latest).
-2. Open the zip and **double-click `NatureVsNoise.saver`**. When macOS asks, choose
-   **Install for this user only**.
-3. System Settings → **Screen Saver** opens. Pick **Nature vs Noise** (third-party screensavers
-   are listed under *Other*, at the end of the list) and click **Preview** to watch it right away.
-
-The release is signed with a Developer ID and notarised by Apple, so it opens without warnings.
-The first time it runs it downloads the current orbits from CelesTrak, a few MB. With no internet
-it uses the full catalogue snapshot bundled inside.
-
-**Update:** install the new release the same way and choose **Replace**. If the old version
-keeps showing, run `killall legacyScreenSaver` in Terminal (or log out and back in): macOS keeps
-the previous copy loaded until its screensaver host restarts.
-
-**Remove:** System Settings → Screen Saver, Control-click the Nature vs Noise thumbnail →
-**Delete "Nature vs Noise"**. Or delete `~/Library/Screen Savers/NatureVsNoise.saver`.
-
-### Build from source
-
-You need Xcode 16 or later and an Apple ID; a free one is enough. macOS 26.5 and later refuse to
+You need Xcode 16 or later and an Apple ID (a free one is enough). macOS 26.5 and later refuse to
 load screensavers that are not signed with a real certificate, so sign the build with your own:
 
 1. Xcode → Settings → **Accounts** → add your Apple ID. Xcode creates an *Apple Development*
@@ -61,28 +80,8 @@ killall legacyScreenSaver 2>/dev/null; true
 If `codesign` says the identity is ambiguous, you have more than one Apple Development
 certificate: use the full name from `security find-identity -v -p codesigning`, for example
 `--sign "Apple Development: Your Name (ABC123XYZ9)"`. A build signed this way runs on your own Mac.
-Sharing it with other people needs a Developer ID and notarisation; see
-[DEPLOYMENT.md](NatureVsNoise/DEPLOYMENT.md).
 
-## What you are looking at
-
-- **Real sky, real time**: the scene starts at the actual date and time. Earth is turned to true
-  sidereal time, the Sun is at its real position and the day/night line is where it really is.
-  Then the clock runs 100× faster
-- **Every object on the GPU**: each object is one vertex. A Metal shader solves Kepler's equation
-  for every vertex every frame (published mean elements plus J2 drift), with a short fading trail
-  for direction and speed. All 34,400 cost about 30% of one CPU core. Objects in Earth's shadow dim
-- **The planets, where they really are**: all seven, at their true bearings from JPL mean elements,
-  each lit from its own Sun direction (a crescent Venus is a crescent) with its real pole, so
-  Saturn's rings open and close as they really do
-- **Photoreal Earth**: 8K day map, city lights only on the night side, sun glint only on water,
-  sunlit clouds, and an atmosphere that turns orange along the terminator
-- **Cinematic camera**: five composed shots cross-faded in a loop of about 4 minutes: dusk, sunrise
-  through the swarm, a planet rising over the limb (a different one each loop), over the pole, and
-  a pull-back to the geostationary ring
-- **Astra mission-control HUD**: live UTC clock, total / active / debris / approximate counts,
-  classification legend (ISS, Starlink, notable, working, debris), a ticker of facts, and a footer
-  line that states exactly what is shown (see [docs/ASTRA_HUD.md](docs/ASTRA_HUD.md))
+</details>
 
 ## For developers
 
