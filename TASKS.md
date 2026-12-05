@@ -19,6 +19,7 @@
 - [x] Planets back at true bearings + planetrise shot; satellites scaled for Retina/5K + motion streaks (2026-12-05 pm)
 - [x] Swarm shrank to ~2,695 after a refused download — merge-on-fetch, 2 h shared fetch slot, bundled snapshot (2026-12-05 late)
 - [x] All catalogued objects in orbit (34,408): SATCAT-placed objects + on-screen statement of what's tracked (2026-12-05 evening)
+- [ ] Publish v1.3.0 as a notarised GitHub release, then merge `visual-overhaul` into `main` (README Install points at `releases/latest`). Waits on: Developer ID Application cert, Account Holder only, in Xcode (`NatureVsNoise/DEPLOYMENT.md` → Releasing a download)
 - [ ] Optional: faint haze for the ~1.2 M untracked 1–10 cm fragments (ESA altitude profile), labelled as an estimate
 - [ ] Before each release: refresh `NatureVsNoise/8K/tle_snapshot.json` from a fresh `tle_data.json` (incl. `satcat`)
 - [ ] Drop the still-unused sun/starfield textures from the bundle (needs pbxproj edits; planets use theirs again)

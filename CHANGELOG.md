@@ -16,6 +16,9 @@ All notable changes to Nature vs Noise Screensaver.
 - **Fix:** catalog text from JSON is a bridged NSString — Substring parsing re-copied it per field
   (minutes-long hang at launch). One native copy first.
 - Same cost: ~30% of one core, 1.3 GB, flat. Tests: 2 new — 35/35.
+- **README for visitors:** screenshots, download-and-double-click install, build-from-source steps
+  that work on macOS 26.5 (unsigned build + `codesign` with your own Apple Development cert),
+  update/remove steps. Version 1.3.0. Release steps in DEPLOYMENT.md.
 
 ## [2026-12-05 late] - The swarm no longer shrinks to 2,695
 

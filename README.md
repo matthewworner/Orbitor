@@ -1,9 +1,90 @@
 # Nature's Calm vs. Humanity's Noise
 
-A macOS screensaver contrasting cosmic serenity with the chaotic swarm of satellites orbiting Earth.
-It draws every catalogued object still in orbit (~34,400, from CelesTrak; a full snapshot is bundled
-for offline use) as a GPU-propagated swarm around a real-time, sunlit 8K Earth. ~18,500 fly their
-published orbits; the rest are placed from the catalog at their real altitude and tilt.
+![Sunrise over Earth through a band of satellites and debris](docs/screenshots/sunrise.jpg)
+
+A macOS screensaver that sets the calm of the solar system against the swarm we have put around
+Earth. It draws **every catalogued object still in orbit, about 34,400 of them**, around a
+real-time, sunlit Earth, with the Sun and the planets where they really are in the sky.
+
+- **18,483** fly their published orbits (CelesTrak, refreshed every couple of hours).
+- **15,925** more have no public orbit, so they are placed from the catalogue at their real
+  altitude and tilt, with their position along the orbit estimated. The screen says so.
+- **Debris now outnumbers working satellites**: 17,463 dead satellites, rocket bodies and
+  fragments against 16,945 working craft.
+- Not shown: the ~1.2 million fragments of 1 to 10 cm that are too small to track (ESA estimate).
+
+| | |
+|:---:|:---:|
+| ![Night side of Earth inside the swarm, 34,408 objects](docs/screenshots/night-side.jpg) | ![Jupiter and Mars rising over the swarm](docs/screenshots/jupiter-mars.jpg) |
+
+## Install
+
+**Needs macOS 13 or later.** Apple silicon recommended; Intel Macs with Metal work too.
+
+1. Download **`NatureVsNoise.saver.zip`** from the
+   [latest release](https://github.com/matthewworner/Orbitor/releases/latest).
+2. Open the zip and **double-click `NatureVsNoise.saver`**. When macOS asks, choose
+   **Install for this user only**.
+3. System Settings → **Screen Saver** opens. Pick **Nature vs Noise** (third-party screensavers
+   are listed under *Other*, at the end of the list) and click **Preview** to watch it right away.
+
+The release is signed with a Developer ID and notarised by Apple, so it opens without warnings.
+The first time it runs it downloads the current orbits from CelesTrak, a few MB. With no internet
+it uses the full catalogue snapshot bundled inside.
+
+**Update:** install the new release the same way and choose **Replace**. If the old version
+keeps showing, run `killall legacyScreenSaver` in Terminal (or log out and back in): macOS keeps
+the previous copy loaded until its screensaver host restarts.
+
+**Remove:** System Settings → Screen Saver, Control-click the Nature vs Noise thumbnail →
+**Delete "Nature vs Noise"**. Or delete `~/Library/Screen Savers/NatureVsNoise.saver`.
+
+### Build from source
+
+You need Xcode 16 or later and an Apple ID; a free one is enough. macOS 26.5 and later refuse to
+load screensavers that are not signed with a real certificate, so sign the build with your own:
+
+1. Xcode → Settings → **Accounts** → add your Apple ID. Xcode creates an *Apple Development*
+   certificate for you.
+2. Build, sign, install, and restart the screensaver host:
+
+```bash
+git clone https://github.com/matthewworner/Orbitor.git
+cd Orbitor/NatureVsNoise
+xcodebuild -project NatureVsNoise.xcodeproj -target NatureVsNoise -configuration Release build \
+  SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO
+codesign --force --deep --options runtime --sign "Apple Development" build/Release/NatureVsNoise.saver
+ditto build/Release/NatureVsNoise.saver ~/Library/Screen\ Savers/NatureVsNoise.saver
+killall legacyScreenSaver 2>/dev/null; true
+```
+
+If `codesign` says the identity is ambiguous, you have more than one Apple Development
+certificate: use the full name from `security find-identity -v -p codesigning`, for example
+`--sign "Apple Development: Your Name (ABC123XYZ9)"`. A build signed this way runs on your own Mac.
+Sharing it with other people needs a Developer ID and notarisation; see
+[DEPLOYMENT.md](NatureVsNoise/DEPLOYMENT.md).
+
+## What you are looking at
+
+- **Real sky, real time**: the scene starts at the actual date and time. Earth is turned to true
+  sidereal time, the Sun is at its real position and the day/night line is where it really is.
+  Then the clock runs 100× faster
+- **Every object on the GPU**: each object is one vertex. A Metal shader solves Kepler's equation
+  for every vertex every frame (published mean elements plus J2 drift), with a short fading trail
+  for direction and speed. All 34,400 cost about 30% of one CPU core. Objects in Earth's shadow dim
+- **The planets, where they really are**: all seven, at their true bearings from JPL mean elements,
+  each lit from its own Sun direction (a crescent Venus is a crescent) with its real pole, so
+  Saturn's rings open and close as they really do
+- **Photoreal Earth**: 8K day map, city lights only on the night side, sun glint only on water,
+  sunlit clouds, and an atmosphere that turns orange along the terminator
+- **Cinematic camera**: five composed shots cross-faded in a loop of about 4 minutes: dusk, sunrise
+  through the swarm, a planet rising over the limb (a different one each loop), over the pole, and
+  a pull-back to the geostationary ring
+- **Astra mission-control HUD**: live UTC clock, total / active / debris / approximate counts,
+  classification legend (ISS, Starlink, notable, working, debris), a ticker of facts, and a footer
+  line that states exactly what is shown (see [docs/ASTRA_HUD.md](docs/ASTRA_HUD.md))
+
+## For developers
 
 > **New here?** Read [`CLAUDE.md`](CLAUDE.md) for the repo map and [`docs/README.md`](docs/README.md)
 > for the full documentation index. Current state lives in [`STATUS.md`](STATUS.md); open work in
@@ -11,66 +92,26 @@ published orbits; the rest are placed from the catalog at their real altitude an
 >
 > **This repo holds three projects.** Only **`NatureVsNoise/`** is the canonical, shipping
 > screensaver. `NatureVsNoise-Cinematic/` ("Cosmic Kubrick") is a separate experiment and
-> `MinimalTest/` is a debug stub — don't build those unless asked.
+> `MinimalTest/` is a debug stub. Don't build those unless asked.
 
-## Features
+**See it without System Settings:** `scripts/preview/preview.sh <outDir> [seconds] [every]` builds
+a copy, runs it in an invisible window and writes PNG frames.
 
-- **Real sky, real time**: the scene starts at the actual date — Earth turned to true sidereal time,
-  the Sun at its real position, the day/night line where it really is — then runs 100× faster
-- **Whole catalog on the GPU**: every tracked object is one vertex; a Metal shader modifier solves
-  Kepler's equation per vertex each frame (TLE mean elements + J2 drift), so ~18.5k objects move
-  smoothly for the cost of two uniforms. Satellites in Earth's shadow dim, like they really do
-- **Photoreal Earth**: 8K day map, city lights only on the night side, sun glint only on water,
-  sun-lit clouds, and a limb-hugging atmosphere that turns orange along the terminator
-- **Cinematic camera**: four composed shots cross-faded in a ~3-minute loop — dusk terminator,
-  sunrise over the limb, over the pole, and a pull-back to the geostationary ring
-- **Satellite Classification**: ISS, Starlink, notable satellites, and debris in the HUD legend colours
-- **Astra Mission Control HUD**: glass telemetry panels in bundled JetBrains Mono — live UTC clock,
-  total/active/debris dashboard, contextual focus (altitude/velocity/inclination), classification
-  legend with live counts, ambient ticker, focus reticle + scanline, and a boot sequence
-  (see [docs/ASTRA_HUD.md](docs/ASTRA_HUD.md))
-- **Educational Facts**: Orbital mechanics, satellite trivia
-
-## Quick Start
-
-```bash
-# Build
-cd NatureVsNoise
-xcodebuild -project NatureVsNoise.xcodeproj -target NatureVsNoise -configuration Release build
-
-# Install
-cp -R ~/Library/Developer/Xcode/DerivedData/NatureVsNoise-*/Build/Products/Release/NatureVsNoise.saver ~/Library/Screen\ Savers/
-```
-
-Select **"Nature vs Noise"** in System Settings → Screen Saver → Preview.
-
-## Running the tests
+### Running the tests
 
 ```bash
 cd NatureVsNoise
 swift test
 ```
 
-The Foundation-only testable surface (SGP4 propagation, TLE parsing, satellite classification,
-FeatureFlags) is exposed as a SwiftPM library. 17 / 17 pass; the test suite catches unit-level
-regressions in the orbital math and catalog handling — the same suite that surfaced the 13x SGP4
-velocity bug. The SwiftPM package can't compile the AppKit / ScreenSaver surface (the .saver
-bundle), so runtime / SceneKit / Metal paths are tested only by hand.
+The Foundation-only surface (orbital maths, planet ephemeris, TLE and catalogue parsing, satellite
+classification, the shared download slot, FeatureFlags) is exposed as a SwiftPM library: 35 / 35
+pass. SwiftPM can't compile the AppKit / ScreenSaver surface, so SceneKit and Metal paths are checked
+with the preview harness above.
 
-## Requirements
+### Releasing
 
-- **macOS 13.0+** (Ventura or later)
-- **Apple Silicon** recommended (M1/M2/M3)
-- **Intel** supported with Metal
-
-## Deployment (Code Signing Required)
-
-macOS 26.5+ requires Developer ID signed binaries for screensavers.
-
-See [DEPLOYMENT.md](NatureVsNoise/DEPLOYMENT.md) for:
-- Developer ID certificate setup
-- Signing commands
-- Notarization instructions
+Developer ID signing, notarisation and the release zip: [DEPLOYMENT.md](NatureVsNoise/DEPLOYMENT.md).
 
 ## Project Structure
 
@@ -82,7 +123,8 @@ NatureVsNoise/
 │   ├── earth_8k_day.jpg          # Planet textures
 │   ├── jupiter_8k.jpg
 │   ├── ... (14 total textures)
-│   └── active_satellites.tle      # Bundled satellite data (14 satellites)
+│   ├── tle_snapshot.json          # Full catalogue snapshot (offline floor)
+│   └── active_satellites.tle      # Last-resort fallback (14 satellites)
 ├── NatureVsNoise/
 │   ├── Info.plist                # Bundle config (NSPrincipalClass)
 │   ├── Resources/
@@ -109,7 +151,8 @@ NatureVsNoise/
 │           └── Themes/              # MissionControlTheme
 ├── NatureVsNoiseTests/           # XCTest files consumed by SwiftPM (not by Xcode)
 │   ├── SGP4PropagatorTests.swift
-│   └── FeatureFlagsAndTLETests.swift
+│   ├── FeatureFlagsAndTLETests.swift
+│   └── AstroAndCatalogTests.swift
 └── DEPLOYMENT.md                 # Code signing instructions
 ```
 
@@ -146,12 +189,12 @@ objects: [docs/STITCH_PROMPTS.md](docs/STITCH_PROMPTS.md), `docs/stitch-base/`.
 
 | Metric | Status |
 |--------|--------|
-| Version | 1.2.0 (MARKETING_VERSION in `NatureVsNoise.xcodeproj`) |
+| Version | 1.3.0 (MARKETING_VERSION in `NatureVsNoise.xcodeproj`) |
 | Build | ✅ SUCCEEDED (Release, arm64) |
-| Tests | 17 / 17 pass (`swift test` from `NatureVsNoise/`) |
-| Code Signing | ⏸️ Requires Developer ID before reinstall |
+| Tests | 35 / 35 pass (`swift test` from `NatureVsNoise/`) |
+| Code Signing | Developer ID + notarised for releases; Apple Development for local builds |
 | Textures | 14 files, 69MB |
-| TLE Data | 14 satellites bundled (offline fallback) |
+| TLE Data | Full catalogue snapshot bundled (18,483 orbits + 34,391 catalogue rows, 2026-12-05) |
 | Audio | Ambient + Saturn bundled (8 other planet voices still silent placeholders) |
 
 ## License

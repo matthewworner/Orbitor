@@ -151,6 +151,39 @@ NatureVsNoise.saver/
 │   └── _CodeSignature/       # Code signing (notarization)
 ```
 
+## Releasing a download (2026-12-05)
+
+The README's Install section points people at the latest GitHub release, so each release must be
+Developer ID signed, notarised and stapled.
+
+**One-off, Account Holder only:** Apple refuses to create Developer ID certificates through the
+App Store Connect API ("This operation can only be performed by the Account Holder"), so `asc
+certificates create` can't do it. Signed in as the Account Holder: Xcode → Settings → Accounts →
+Manage Certificates → + → **Developer ID Application**. The private key lands in the login
+keychain. The account already has one from June (`D82TTD5W48`, expires 2027-02-01) whose key is
+not on this Mac; leave it alone.
+
+**Notarising needs no password:** `asc notarization` uses the App Store Connect API key that
+`asc` already has.
+
+```bash
+cd NatureVsNoise
+xcodebuild -project NatureVsNoise.xcodeproj -target NatureVsNoise -configuration Release build \
+  SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO
+codesign --force --deep --options runtime --timestamp \
+  --sign "Developer ID Application: M P Worner (PMJJD98L5C)" build/Release/NatureVsNoise.saver
+ditto -c -k --keepParent build/Release/NatureVsNoise.saver build/NatureVsNoise.saver.zip
+asc notarization submit --file build/NatureVsNoise.saver.zip --wait
+xcrun stapler staple build/Release/NatureVsNoise.saver
+rm build/NatureVsNoise.saver.zip   # re-zip so the download carries the stapled ticket
+ditto -c -k --keepParent build/Release/NatureVsNoise.saver build/NatureVsNoise.saver.zip
+spctl -a -vv -t install build/Release/NatureVsNoise.saver   # expect: source=Notarized Developer ID
+gh release create v1.3.0 build/NatureVsNoise.saver.zip --title "Nature vs Noise 1.3.0" --notes-file <notes>
+```
+
+Before each release: refresh `8K/tle_snapshot.json` (copy a fresh `tle_data.json` over it) and
+bump `MARKETING_VERSION`.
+
 ## Current signing status (2026-12-05)
 
 The Developer ID Application cert from June is **not on this Mac** (`security find-identity -v -p
