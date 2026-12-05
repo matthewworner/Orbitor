@@ -1,8 +1,9 @@
 # Nature's Calm vs. Humanity's Noise
 
 A macOS screensaver contrasting cosmic serenity with the chaotic swarm of satellites orbiting Earth.
-It live-fetches tens of thousands of satellites from CelesTrak (falling back to 14 bundled offline)
-and renders an SGP4-propagated swarm — capped at 5,000 points — over an 8K Earth.
+It draws every catalogued object still in orbit (~34,400, from CelesTrak; a full snapshot is bundled
+for offline use) as a GPU-propagated swarm around a real-time, sunlit 8K Earth. ~18,500 fly their
+published orbits; the rest are placed from the catalog at their real altitude and tilt.
 
 > **New here?** Read [`CLAUDE.md`](CLAUDE.md) for the repo map and [`docs/README.md`](docs/README.md)
 > for the full documentation index. Current state lives in [`STATUS.md`](STATUS.md); open work in
@@ -14,12 +15,16 @@ and renders an SGP4-propagated swarm — capped at 5,000 points — over an 8K E
 
 ## Features
 
-- **Earth-Centered View**: Real-time SGP4 propagation from TLE data
-- **8K NASA Textures**: Sun, 8 planets with high-resolution imagery
-- **Hybrid Rendering**: SceneKit for planets/hero satellites, Metal for 5000+ swarm points
-- **Satellite Classification**: ISS, Starlink, notable satellites, and debris each render differently
-- **NASA 3D Models**: Hubble, TESS, TDRS, Juno integrated
-- **Visual Effects**: Motion trails, material aging, thermal glow
+- **Real sky, real time**: the scene starts at the actual date — Earth turned to true sidereal time,
+  the Sun at its real position, the day/night line where it really is — then runs 100× faster
+- **Whole catalog on the GPU**: every tracked object is one vertex; a Metal shader modifier solves
+  Kepler's equation per vertex each frame (TLE mean elements + J2 drift), so ~18.5k objects move
+  smoothly for the cost of two uniforms. Satellites in Earth's shadow dim, like they really do
+- **Photoreal Earth**: 8K day map, city lights only on the night side, sun glint only on water,
+  sun-lit clouds, and a limb-hugging atmosphere that turns orange along the terminator
+- **Cinematic camera**: four composed shots cross-faded in a ~3-minute loop — dusk terminator,
+  sunrise over the limb, over the pole, and a pull-back to the geostationary ring
+- **Satellite Classification**: ISS, Starlink, notable satellites, and debris in the HUD legend colours
 - **Astra Mission Control HUD**: glass telemetry panels in bundled JetBrains Mono — live UTC clock,
   total/active/debris dashboard, contextual focus (altitude/velocity/inclination), classification
   legend with live counts, ambient ticker, focus reticle + scanline, and a boot sequence
@@ -88,12 +93,11 @@ NatureVsNoise/
 │   └── Sources/
 │       ├── NatureVsNoiseView.swift    # Main ScreenSaverView
 │       ├── FeatureFlags.swift         # User settings
-│       ├── Planets/PlanetFactory.swift
+│       ├── Planets/PlanetFactory.swift  # the planets at their real bearings + texture filtering
 │       ├── Satellites/
-│       │   ├── SGP4Propagator.swift   # Orbital mechanics (incl. propagation, TLE struct)
-│       │   ├── SatelliteManager.swift  # TLE data + satellite metadata
-│       │   ├── MetalSatelliteRenderer.swift   # GPU swarm (5,000 points, Apple Silicon)
-│       │   ├── SatelliteRenderer.swift         # SceneKit fallback (Intel / old hardware)
+│       │   ├── SGP4Propagator.swift   # SGP4 (tested; not in the render path)
+│       │   ├── SatelliteManager.swift  # TLE data, census, Astro (sun/GMST), KeplerOrbit
+│       │   ├── SatelliteRenderer.swift         # GPU swarm: one point cloud, Kepler in a shader
 │       │   ├── SatelliteClassification.swift  # ISS / Starlink / notable / debris
 │       │   └── TLEFetcher.swift                # CelesTrak fetch + cache
 │       ├── Audio/AudioController.swift

@@ -2,6 +2,71 @@
 
 All notable changes to Nature vs Noise Screensaver.
 
+## [2026-12-05 evening] - Every catalogued object in orbit: 34,408, and the screen says what they are
+
+- **+15,925 objects.** The public catalog has 34,400 objects still in orbit; CelesTrak's orbit groups
+  only cover ~18,500. The rest — 4,000 dead satellites, 2,200 rocket bodies, 9,600 fragments from
+  other breakups — are now drawn from CelesTrak's SATCAT: real apogee, perigee and inclination (right
+  shell, tilt and speed), with orbit orientation and position along it fixed per catalog number. No
+  account needed. SATCAT fetched at most daily; the bundled snapshot now includes it.
+- **The HUD says exactly what's shown.** Footer: total, how many are on published orbits, how many
+  are catalog-placed (and what that means), and what's not shown (~1.2 M fragments of 1–10 cm, ESA
+  estimate). Stats panel adds an APPROX column; the ticker explains each class.
+- **Debris now means debris:** dead payloads count as debris (17,463) vs. 16,945 working craft.
+- **Fix:** catalog text from JSON is a bridged NSString — Substring parsing re-copied it per field
+  (minutes-long hang at launch). One native copy first.
+- Same cost: ~30% of one core, 1.3 GB, flat. Tests: 2 new — 35/35.
+
+## [2026-12-05 late] - The swarm no longer shrinks to 2,695
+
+- **Bug (owner's photo: Starlink 0, total ~2,695):** every fetch *replaced* the catalog and cache with
+  only the groups that succeeded. CelesTrak answers a repeat download within 2 h with HTTP 403 — the
+  installed saver fetched 41 min after a preview run had, so Starlink and "active" were refused and
+  the saver then trusted that partial cache for 24 h. Every saver process (one per display, plus
+  Settings previews) also refetched hourly on its own, risking a CelesTrak firewall block.
+- **Fix:** downloads merge into what's stored (a refused group keeps its last good copy); at most one
+  download per 2 h across all processes (shared stamp in the cache dir); a bundled full snapshot
+  (`8K/tle_snapshot.json`, 18,483 objects) fills any group the cache lacks — first run and offline
+  Macs draw the whole swarm instead of 14 objects. Dropped the `GROUP=1982-092` endpoint (never
+  returned data). Verified live: Starlink 403'd, swarm stayed at 18.5k. Tests: 2 new — 33/33.
+
+## [2026-12-05 pm] - Planets back (in their real places), satellites you can actually see
+
+- **Satellites were sub-pixel on Retina/5K.** SceneKit's point radius is in pixels; dots were 1–2 px
+  on a 5K panel, so the first 30 s looked like an empty Earth. Radii now scale with the display's
+  backing factor, and every object draws a short fading streak (50 s of its motion) so the swarm
+  visibly flows — LEO streaks long, GEO short.
+- **Planets restored — at their true bearings.** JPL mean elements (+ precession to the equinox of
+  date) put all seven where they are in Earth's sky right now; each is lit from its own Sun direction
+  (Venus shows its real crescent), poles use IAU orientations (Saturn's ring tilt is right), and they
+  spin on the same 100× clock. Distance/size are compressed to a display scale. Textures decoded at 2K.
+- **New shot: planetrise.** Each loop features the next planet clear of the Sun, hanging over Earth's
+  limb with the swarm between, on a long lens with a slow push-in. Loop is now 5 shots / ~4 min.
+- **Opening.** Sessions start on the wide view of the whole swarm and the GEO ring, then swoop in;
+  the dusk shot orbits and dollies instead of sitting still.
+- **Fix:** the render delegate was attached before the scene existed — an early render-thread call
+  could hit a nil Sun node and left the first loop's planet shot framing empty sky.
+- **Tests:** 3 new (ephemeris vs. Sun almanac, 2025–26 oppositions, Venus/Mercury elongation) — 31/31.
+
+## [2026-12-05] - Render rebuild: the whole catalog on the GPU, a real Sun, a directed camera
+
+- **The swarm is finally visible — all of it.** ~18,500 deduped objects as one point cloud; a Metal
+  geometry shader modifier solves Kepler's equation per vertex each frame (TLE mean elements + J2
+  drift, from a shared real-time "now", 100× speed). Satellites in Earth's shadow dim. ISS orbit ring.
+- **Real sky.** Earth turns at true sidereal time; the Sun sits at its actual position; the day/night
+  line is where it really is. City lights only at night, glint only on water, lit clouds, and an
+  atmosphere that hugs the limb and turns orange at the terminator.
+- **Directed camera.** Dusk terminator → sunrise over the limb → over the pole → pull-back to the
+  geostationary ring, cross-faded on a ~3-minute loop. Replaces the SCNAction path, the 30 s hard cut
+  to a ground camera, and settings that did nothing (DOF was never enabled).
+- **Honest numbers.** Census deduped (was double-counting Starlink: 29,066 → 18,483); debris counted
+  by CelesTrak's `DEB` naming (9 → 2,684); ISS no longer matches SWISSCUBE/AISSAT; TLE epochs no longer
+  ~1.5 h off. HUD focus panel shows the ISS's live altitude/speed from the same orbit the dot follows.
+- **Removed:** planets, hero 3D models, trails, quality tiers, the empty info card and centre reticle,
+  and the settings that were never read. ~1,200 lines net deleted.
+- **Tooling:** `scripts/preview/` renders frames of the running saver without System Settings.
+- **Tests:** 10 new; suite compiles again (stale `enableSwarm` assertion) — 28/28.
+
 ## [2026-08-16] - Visual overhaul: bloom, HDRI lighting, atmosphere, satellite glow sprites, particle starfield, depth of field
 
 Phased native-SceneKit visual pass on a new `visual-overhaul` branch (off `astra-hud-redesign`),

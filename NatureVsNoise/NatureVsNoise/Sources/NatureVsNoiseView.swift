@@ -1,6 +1,5 @@
 import ScreenSaver
 import SceneKit
-import Metal
 import SpriteKit
 
 
@@ -10,47 +9,35 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
     private var sceneView: SCNView!
     private var scene: SCNScene!
     private var cameraNode: SCNNode!
-    private var groundCameraNode: SCNNode!
     private var earthNode: SCNNode?
+    private var sunNode: SCNNode!
+    private var sunLightNode: SCNNode!
     private var satelliteManager: SatelliteManager!
-    private var satelliteRenderer: SatelliteRenderer!
+    private let swarm = SatelliteRenderer()
+    private var swarmGeneration: UInt64 = .max
+    private var planets: Planets?
+    private var featuredLoop = Int.min
+    private var featured: Planets.Body?
 
-    /// Representative inclination (degrees) for the HUD contextual-focus readout.
-    /// Prefers the ISS; cached after first resolution. Stored inclinations are in radians.
-    private var _representativeInclination: Double?
-    private var representativeInclination: Double {
-        if let v = _representativeInclination { return v }
-        guard let sats = satelliteManager?.satellites, !sats.isEmpty else { return 51.6 }
-        let issRad = sats.first { NotableSatellitePatterns.isISS(name: $0.name) }?.inclination
-        let radians = issRad ?? sats.first(where: { $0.inclination > 0 })?.inclination ?? (51.6 * .pi / 180)
-        let degrees = radians * 180 / .pi
-        _representativeInclination = degrees
-        return degrees
-    }
+    /// Materials whose shaders need the Sun direction every frame (Earth, atmosphere).
+    private var sunAwareMaterials: [SCNMaterial] = []
 
-    // Feature flags
-    private var featureFlags = FeatureFlags()
+    // Simulated clock: starts at the real "now" — so the day/night line and every satellite are where
+    // they really are — then runs `timeScale`× faster so the swarm visibly flows.
+    private let timeScale = 100.0                     // PRD: 50–500×, default 100×
+    private let startJD = Astro.julianDate(Date())
+    private let startMediaTime = CACurrentMediaTime()
+    /// Seconds to skip into the camera loop — set only by scripts/preview to jump to a given shot.
+    private let directorOffset = Double(ProcessInfo.processInfo.environment["NVN_DIRECTOR_OFFSET"] ?? "")
+        ?? CameraDirector.opening
+    private var simJD: Double { startJD + (CACurrentMediaTime() - startMediaTime) * timeScale / 86400 }
 
-    // Hardware detection
-    private lazy var hardwareCapabilities: HardwareCapabilities = detectHardware()
-
-    private var animationTime: Double = 0
-    private var lastUpdateTime: TimeInterval = 0
-    
     // MARK: - Diagnostic State
     private var isFullScreenMode: Bool = false
     private var setupComplete: Bool = false
     private var firstFrameRendered: Bool = false
     private var setupStartTime: TimeInterval = 0
     private var firstFrameTime: TimeInterval = 0
-    
-    // Viewpoint Cycling
-    private enum ViewMode {
-        case cinematicOrbit
-        case groundStellarium
-    }
-    private var currentViewMode: ViewMode = .cinematicOrbit
-    private var lastViewModeSwitchTime: TimeInterval = 0
 
     // Audio
     private var audioController: AudioController?
@@ -58,28 +45,22 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
     // UI
     private var hudOverlay: HUDOverlay?
 
-    // Quality settings - read from UserDefaults, fallback to high
-    private var qualityLevel: QualityLevel = {
-        let saved = UserDefaults.standard.integer(forKey: "qualityLevel")
-        return QualityLevel(rawValue: saved) ?? .high
-    }()
-    
     // MARK: - Initialization
-    
+
     private var hasSetupScene = false
-    
+
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
-        
+
         // Detect full-screen mode: not preview AND has reasonable size
         isFullScreenMode = !isPreview && frame.width > 100 && frame.height > 100
-        
+
         logDiagnostics("INIT", details: [
             "frame": "\(Int(frame.width))x\(Int(frame.height))",
             "isPreview": "\(isPreview)",
             "isFullScreen": "\(isFullScreenMode)"
         ])
-        
+
         // Setup immediately if we have a valid frame
         if frame.width > 0 && frame.height > 0 {
             // For full-screen, defer setup slightly to ensure view hierarchy is ready
@@ -94,22 +75,22 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
             }
         }
     }
-    
+
     required init?(coder: NSCoder) {
         super.init(coder: coder)
     }
-    
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        
+
         // Update full-screen detection
         isFullScreenMode = !isPreview && newSize.width > 100 && newSize.height > 100
-        
+
         logDiagnostics("SET_FRAME_SIZE", details: [
             "newSize": "\(Int(newSize.width))x\(Int(newSize.height))",
             "isFullScreen": "\(isFullScreenMode)"
         ])
-        
+
         // Setup scene when we first get a valid size
         if !hasSetupScene && newSize.width > 0 && newSize.height > 0 {
             // For full-screen, defer setup to ensure view hierarchy is ready
@@ -124,11 +105,11 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
                 hasSetupScene = true
             }
         }
-        
+
         // Update SCNView frame
         sceneView?.frame = bounds
     }
-    
+
     override func startAnimation() {
         super.startAnimation()
         // Mirror what stopAnimation() tears down so the System Settings preview (and wallpaper
@@ -155,9 +136,9 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
 
         super.stopAnimation()
     }
-    
-    // MARK: - Scene Setup
-    
+
+    // MARK: - Logging
+
     // Diagnostic log file for debugging screensaver issues
     private func logToFile(_ message: String) {
         let logDir = NSHomeDirectory() + "/Library/Logs"
@@ -193,7 +174,7 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
 
     /// True after the first `logToFile` call has run the startup rotation check.
     private var logInitialized = false
-    
+
     // Enhanced logging with context
     private func logDiagnostics(_ context: String, details: [String: Any] = [:]) {
         var message = "[DIAG] \(context)"
@@ -201,25 +182,25 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         message += " | isFullScreen: \(isFullScreenMode)"
         message += " | bounds: \(Int(bounds.width))x\(Int(bounds.height))"
         message += " | setupComplete: \(setupComplete)"
-        
+
         for (key, value) in details {
             message += " | \(key): \(value)"
         }
-        
+
         logToFile(message)
     }
-    
+
+    // MARK: - Scene Setup
+
     private func setupScene() {
         guard !setupComplete else {
             logDiagnostics("SETUP_SKIP", details: ["reason": "already_complete"])
             return
         }
-        
+
         setupStartTime = Date().timeIntervalSince1970
-        
-        // Initialize feature flags defaults
         FeatureFlags.initializeDefaults()
-        
+
         logToFile("=== SCREENSAVER INIT START ===")
         logDiagnostics("SETUP_START", details: [
             "isFullScreen": "\(isFullScreenMode)",
@@ -227,474 +208,240 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
             "bounds": "\(Int(bounds.width))x\(Int(bounds.height))"
         ])
         logToFile("Bundle path: \(Bundle(for: type(of: self)).bundlePath)")
-        
-        if let resourcePath = Bundle(for: type(of: self)).resourcePath {
-            logToFile("Resource path: \(resourcePath)")
-            if let contents = try? FileManager.default.contentsOfDirectory(atPath: resourcePath) {
-                logToFile("Resources found: \(contents.count) files")
-                logToFile("First 5: \(contents.prefix(5))")
-            }
-        }
-        
-        // Create SceneKit view
+
         sceneView = SCNView(frame: bounds)
         sceneView.autoresizingMask = [.width, .height]
         sceneView.backgroundColor = .black
         sceneView.antialiasingMode = .multisampling4X
         sceneView.preferredFramesPerSecond = 60
-        
-        // Set up the renderer delegate to track first frame
-        sceneView.delegate = self
-        
         addSubview(sceneView)
-        
-        logDiagnostics("SCNVIEW_CREATED", details: [
-            "superview": sceneView.superview != nil ? "yes" : "no",
-            "window": sceneView.window != nil ? "yes" : "no"
-        ])
-        
-        // Create scene
+
         scene = SCNScene()
         sceneView.scene = scene
-        
-        // Setup camera
+
         setupCamera()
-        
-        // CRITICAL: Tell the SCNView to use our camera!
         sceneView.pointOfView = cameraNode
 
-        // Initialize satellite manager
+        addSun()
+        addEarth()
+        let planets = Planets(bundle: Bundle(for: type(of: self)))
+        scene.rootNode.addChildNode(planets.node)
+        self.planets = planets
+        if FeatureFlags.enableStarfield { addStarfield() }
+
         satelliteManager = SatelliteManager(bundle: Bundle(for: type(of: self)))
+        scene.rootNode.addChildNode(swarm.node)
         logToFile("Satellite Count: \(satelliteManager.satellites.count)")
 
-        // MINIMUM STABLE: Just planets
-        addSolarSystem()
-        
-        // TEST: Re-enable Starfield
-        addStarfield()
-        
-        // PHASE 3: Satellites (SceneKit Only)
-        setupRenderers()
-        addSatellites()
-
-        // Camera at Earth, orbiting
-        cameraPivot.position = SCNVector3(x: 0, y: 0, z: 0)
-        cameraNode.position = SCNVector3(x: 0, y: 0, z: 20) // Start FAR
-        cameraNode.look(at: SCNVector3(0, 0, 0))
-        
-        // CINEMATIC FLY-THROUGH: 2001 style
-        // Phase 1: Approach Earth from distance
-        let approach = SCNAction.move(to: SCNVector3(x: 0, y: 2, z: 8), duration: 15)
-        approach.timingMode = .easeInEaseOut
-        
-        // Phase 2: Fly PAST Earth, through the satellite shell - GET CLOSER
-        let flyPast = SCNAction.move(to: SCNVector3(x: -2, y: 1, z: 3), duration: 15)
-        flyPast.timingMode = .easeIn
-        
-        // Phase 3: Swing around and reset - FARTHER to see the shell
-        let swingAround = SCNAction.move(to: SCNVector3(x: 0, y: 10, z: 25), duration: 15) // ponytail: was y:5 z:15, wider reveal
-        swingAround.timingMode = .easeOut
-        
-        let cinematicSequence = SCNAction.sequence([approach, flyPast, swingAround])
-        cameraNode.runAction(SCNAction.repeatForever(cinematicSequence))
-
-        // ponytail: cameraPivot existed for orbital rotation but nothing ever rotated it, so the
-        // fly-through only ever translated near Earth and never swept round to the Sun/planets.
-        // Slow continuous orbit reveals the rest of the solar system as it turns.
-        let orbitSweep = SCNAction.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 90)
-        cameraPivot.runAction(SCNAction.repeatForever(orbitSweep))
-        
-        setupGroundCamera()
-        lastViewModeSwitchTime = Date().timeIntervalSince1970
-        
+        // Only now hook up per-frame updates: the render thread starts calling the delegate as soon as
+        // the view is in a window, and an early call saw a half-built scene (no Sun node, no planets —
+        // it featured "no planet" for the whole first loop). Then place everything for t=0.
+        sceneView.delegate = self
+        renderer(sceneView, updateAtTime: CACurrentMediaTime())
         sceneView.isPlaying = true
-        
-        // Initialize audio if enabled
-        if FeatureFlags.enableAudio {
-            // Check if audio files exist in bundle before initializing. Layer names in
-            // AudioController and the filenames in the bundle agree (ambient_solar_wind.mp3,
-            // planet_saturn.wav), so a single check for the ambient file gates init.
-            if let _ = Bundle(for: type(of: self)).path(forResource: "ambient_solar_wind", ofType: "mp3", inDirectory: "Audio") {
-                audioController = AudioController()
-                logToFile("🔊 Audio enabled and initialized")
-            } else {
-                logToFile("⚠️ Audio files not found in bundle - audio disabled")
-            }
+
+        if FeatureFlags.enableAudio,
+           Bundle(for: type(of: self)).path(forResource: "ambient_solar_wind", ofType: "mp3", inDirectory: "Audio") != nil {
+            audioController = AudioController()
+            logToFile("🔊 Audio enabled and initialized")
         }
-        
-        // Mark setup complete
+
         setupComplete = true
-        let setupDuration = Date().timeIntervalSince1970 - setupStartTime
         logDiagnostics("SETUP_COMPLETE", details: [
-            "duration": String(format: "%.3f", setupDuration)
+            "duration": String(format: "%.3f", Date().timeIntervalSince1970 - setupStartTime)
         ])
-        
-        // Initialize UI (Phase 3)
+
         hudOverlay = HUDOverlay(size: bounds.size)
+        hudOverlay?.infoDensity = SettingsController.shared.infoDensity
         sceneView.overlaySKScene = hudOverlay
-        
-        #if DEBUG
-        print("🚀 NatureVsNoiseView: Initialized")
-        print("   Hardware: \(hardwareCapabilities)")
-        print("   Quality Level: \(qualityLevel)")
-        #endif
     }
-    
-    /// Setup renderers based on feature flags
-    private func setupRenderers() {
-        let effectiveToySats = FeatureFlags.enableToySats
 
-        logDiagnostics("RENDERER_SETUP", details: [
-            "enableToySats": "\(effectiveToySats)",
-            "isFullScreen": "\(isFullScreenMode)"
-        ])
-
-        if effectiveToySats {
-            satelliteRenderer = SatelliteRenderer(scene: scene)
-        }
-
-        // Configure quality based on hardware
-        configureQualitySettings()
-    }
-    
-    /// Configure quality settings based on detected hardware.
-    /// `satelliteRenderer` is only created when `enableToySats` is true, so it may be nil —
-    /// optional-chaining prevents a hard crash when the user disables "Hero Satellites".
-    private func configureQualitySettings() {
-        switch hardwareCapabilities.tier {
-        case .ultra:
-            qualityLevel = .ultra
-            satelliteRenderer?.setQualityLevel(.high) // SatelliteRenderer max is .high
-        case .high:
-            qualityLevel = .high
-            satelliteRenderer?.setQualityLevel(.high)
-        case .medium:
-            qualityLevel = .medium
-            satelliteRenderer?.setQualityLevel(.medium)
-        case .low:
-            qualityLevel = .low
-            satelliteRenderer?.setQualityLevel(.low)
-        }
-    }
-    
     // MARK: - Camera
-    
-    private var cameraPivot: SCNNode!  // Pivot for orbital rotation
-    
+
     private func setupCamera() {
-        // Create camera node
         cameraNode = SCNNode()
-        cameraNode.camera = SCNCamera()
-        cameraNode.camera?.zNear = 0.1
-        cameraNode.camera?.zFar = 10000
-        cameraNode.camera?.fieldOfView = 60
-        
-        // HIGH QUALITY VISUALS (Phase 3)
-        // Enable HDR and Bloom for cinematic look
-        cameraNode.camera?.wantsHDR = true
-        cameraNode.camera?.exposureOffset = -0.6
-        cameraNode.camera?.averageGray = 0.18
-        cameraNode.camera?.whitePoint = 1.0
-        
-        // Real bloom: threshold keeps it to near-white/emissive pixels (sun, night-lights, satellite
-        // glints) so midtones don't wash out the way flat bloomIntensity tuning did before.
-        cameraNode.camera?.bloomIntensity = 0.35
-        cameraNode.camera?.bloomThreshold = 0.95
-        cameraNode.camera?.bloomBlurRadius = 8
-        // wantsHDR defaults exposure adaptation on, which re-meters continuously as the camera sweeps
-        // from black space to bright Earth — that's the "exposure hunting" jitter from the last pass.
-        cameraNode.camera?.wantsExposureAdaptation = false
+        let camera = SCNCamera()
+        camera.zNear = 0.02
+        camera.zFar = 6000
+        camera.fieldOfView = 40
 
-        // Depth of field. focusDistance is updated every frame in animateOneFrame() from the same
-        // distance-to-Earth scalar the HUD altitude readout uses, so focus tracks the camera's
-        // z:3-25 flight path instead of going soft mid-shot. Conservative fStop — this is the one
-        // camera-adjacent change in this pass, kept deliberately small.
-        cameraNode.camera?.fStop = 6
-        cameraNode.camera?.apertureBladeCount = 6
-        
-        // Create a pivot node for orbital rotation
-        // Camera will be offset from pivot, and rotating the pivot creates orbital motion
-        cameraPivot = SCNNode()
-        cameraPivot.addChildNode(cameraNode)
-        scene.rootNode.addChildNode(cameraPivot)
-        
-        // CRITICAL: Set initial camera position so something is visible immediately
-        // CINEMATIC COMPOSITION: See Earth as beautiful sphere with visible debris shell
-        cameraPivot.position = SCNVector3(x: 0, y: 0, z: 0)
-        cameraNode.position = SCNVector3(x: 0, y: 3, z: 8) // Cinematic distance
-        cameraNode.look(at: SCNVector3(x: 0, y: 0, z: 0))
-        
-        logToFile("Camera initial position - Pivot: \(cameraPivot.position), Camera: \(cameraNode.position)")
-        
-        // PBR Lighting Environment
-        // Real HDRI so PBR materials (planets, satellite hero models) get real reflections instead of
-        // a flat color. Falls back to the old solid grey if the texture fails to load — large 8-bit
-        // NSImages can fail and blacken the screen, so the fallback is a real safety net, not overcaution.
-        scene.lightingEnvironment.contents = TextureManager.shared.load(named: "starfield_8k") ?? NSColor(white: 0.3, alpha: 1.0)
-        scene.lightingEnvironment.intensity = 1.0
-        
-        // Minimal ambient light fill (for shadowed sides of planets)
-        let ambientLight = SCNNode()
-        ambientLight.light = SCNLight()
-        ambientLight.light?.type = .ambient
-        ambientLight.light?.intensity = 50 // Reduced from 100
-        ambientLight.light?.color = NSColor(white: 0.2, alpha: 1.0)
-        scene.rootNode.addChildNode(ambientLight)
-    }
-    
-    private func setupGroundCamera() {
-        guard let earth = earthNode else { return }
-        
-        groundCameraNode = SCNNode()
-        groundCameraNode.camera = SCNCamera()
-        groundCameraNode.camera?.zNear = 0.05
-        groundCameraNode.camera?.zFar = 10000
-        groundCameraNode.camera?.fieldOfView = 90 // Wide angle for looking up at the sky
-        groundCameraNode.camera?.wantsHDR = true
-        groundCameraNode.camera?.exposureOffset = 0.5 // Slightly brighter to see stars better
-        groundCameraNode.camera?.bloomIntensity = 0.35
-        groundCameraNode.camera?.bloomThreshold = 0.95
-        groundCameraNode.camera?.bloomBlurRadius = 8
-        groundCameraNode.camera?.wantsExposureAdaptation = false
-        
-        // Attach to Earth's surface. 
-        // Earth radius is 2.0 in the scene. Cloud layer is 2.02.
-        // We place the camera at z = 2.03 to be "on the ground" just above the clouds.
-        groundCameraNode.position = SCNVector3(0, 0, 2.03)
-        // Rotate camera 180 deg around Y-axis so it points AWAY from the center of the Earth (upwards into space)
-        // SceneKit cameras point down -Z by default.
-        groundCameraNode.eulerAngles.y = .pi
-        
-        earth.addChildNode(groundCameraNode)
-    }
-    
-    
+        // HDR so the Sun, sunlit limb and brightest satellites can exceed 1.0 and bloom; exposure
+        // adaptation off — re-metering as the camera swings between black space and bright Earth is
+        // the "exposure hunting" jitter that sank the August cinematic pass.
+        camera.wantsHDR = true
+        camera.wantsExposureAdaptation = false
+        camera.exposureOffset = 0
+        camera.bloomIntensity = 0.9
+        camera.bloomThreshold = 0.85
+        camera.bloomBlurRadius = 14
+        camera.vignettingIntensity = 0.5
+        camera.vignettingPower = 0.9
+        cameraNode.camera = camera
+        scene.rootNode.addChildNode(cameraNode)
 
-    
-    // MARK: - Earth
-    
-    private func addEarth() {
-        let earthGeometry = SCNSphere(radius: 2.0)
-        earthGeometry.segmentCount = 128 // Hero planet — high tessellation for a round limb
-        
-        let earthMaterial = SCNMaterial()
-        earthMaterial.diffuse.contents = NSColor.blue
-        
-        // Load all Earth textures via TextureManager
-	let textures = TextureManager.shared.loadEarthTextures()
-	
-	// Try to load day texture
-	if let dayTexture = textures.day {
-            earthMaterial.diffuse.contents = dayTexture
-        }
-        
-        // Try to load night texture for emission (city lights)
-        if let nightTexture = textures.night {
-            earthMaterial.emission.contents = nightTexture
-            earthMaterial.emission.intensity = 0.3
-        }
-        
-        // Specular for ocean reflections
-        earthMaterial.specular.contents = NSColor.white
-        earthMaterial.shininess = 0.1
-
-        // Mipmaps + anisotropic filtering so the 8K day/night/specular maps stay crisp.
-        PlanetFactory.applyHighQualityFiltering(to: earthMaterial)
-
-        earthGeometry.materials = [earthMaterial]
-        
-        let earthNode = SCNNode(geometry: earthGeometry)
-        earthNode.name = "Earth"
-        earthNode.position = SCNVector3(x: 30, y: 0, z: 0)
-        
-        // Earth's axial tilt (23.5 degrees)
-        earthNode.eulerAngles.z = CGFloat.pi * 23.5 / 180.0
-        
-        scene.rootNode.addChildNode(earthNode)
-        
-        // Earth rotation (24 hours = show in 60 seconds for screensaver)
-        let rotation = SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2, z: 0, duration: 60)
-        earthNode.runAction(SCNAction.repeatForever(rotation))
-        
-        // Add cloud layer
-        addEarthClouds(parent: earthNode, cloudTexture: textures.clouds)
-    }
-    
-    private func addEarthClouds(parent: SCNNode, cloudTexture: NSImage?) {
-        let cloudGeometry = SCNSphere(radius: 2.02) // Slightly larger than Earth
-        cloudGeometry.segmentCount = 96
-        
-        let cloudMaterial = SCNMaterial()
-        cloudMaterial.diffuse.contents = NSColor.clear
-        cloudMaterial.transparent.contents = NSColor.white
-        cloudMaterial.transparencyMode = .rgbZero
-        cloudMaterial.isDoubleSided = true
-        
-        let textures = TextureManager.shared.loadEarthTextures()
-        if let cloudTexture = cloudTexture {
-            cloudMaterial.transparent.contents = cloudTexture
-        }
-
-        PlanetFactory.applyHighQualityFiltering(to: cloudMaterial)
-        cloudGeometry.materials = [cloudMaterial]
-        
-        let cloudNode = SCNNode(geometry: cloudGeometry)
-        cloudNode.name = "Earth_Clouds"
-        cloudNode.opacity = 0.6
-        parent.addChildNode(cloudNode)
-        
-        // Clouds rotate slightly faster than Earth
-        let rotation = SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2, z: 0, duration: 55)
-        cloudNode.runAction(SCNAction.repeatForever(rotation))
+        // Faint cool fill so the night side keeps its shape behind the city lights.
+        let ambient = SCNNode()
+        ambient.light = SCNLight()
+        ambient.light?.type = .ambient
+        ambient.light?.color = NSColor(red: 0.018, green: 0.024, blue: 0.04, alpha: 1)
+        scene.rootNode.addChildNode(ambient)
     }
 
-    // Atmosphere/limb glow: same additive glow-shell idiom as the Sun's corona, just smaller and blue.
-    // Cloud shell sits at 2.02 — inner radius keeps margin from it to avoid z-fighting flicker.
-    private func addEarthAtmosphere(parent: SCNNode) {
-        let innerGeo = SCNSphere(radius: 2.08)
-        innerGeo.segmentCount = 96
-        let innerMat = SCNMaterial()
-        innerMat.diffuse.contents = NSColor.clear
-        innerMat.emission.contents = NSColor(red: 0.4, green: 0.7, blue: 1.0, alpha: 1.0)
-        innerMat.transparencyMode = .aOne
-        innerMat.transparent.contents = NSColor(white: 1.0, alpha: 0.12)
-        innerMat.isDoubleSided = false
-        innerMat.cullMode = .back
-        innerMat.lightingModel = .constant
-        innerGeo.materials = [innerMat]
-        let innerNode = SCNNode(geometry: innerGeo)
-        innerNode.opacity = 0.35
-        parent.addChildNode(innerNode)
+    // MARK: - Sun
 
-        let outerGeo = SCNSphere(radius: 2.25)
-        outerGeo.segmentCount = 96
-        let outerMat = SCNMaterial()
-        outerMat.diffuse.contents = NSColor.clear
-        outerMat.emission.contents = NSColor(red: 0.3, green: 0.6, blue: 1.0, alpha: 1.0)
-        outerMat.transparencyMode = .aOne
-        outerMat.transparent.contents = NSColor(white: 1.0, alpha: 0.05)
-        outerMat.isDoubleSided = false
-        outerMat.cullMode = .back
-        outerMat.lightingModel = .constant
-        outerGeo.materials = [outerMat]
-        let outerNode = SCNNode(geometry: outerGeo)
-        outerNode.opacity = 0.2
-        parent.addChildNode(outerNode)
-    }
+    private func addSun() {
+        sunLightNode = SCNNode()
+        sunLightNode.light = SCNLight()
+        sunLightNode.light?.type = .directional
+        sunLightNode.light?.color = NSColor(red: 1.0, green: 0.97, blue: 0.92, alpha: 1)
+        sunLightNode.light?.intensity = 1400
+        scene.rootNode.addChildNode(sunLightNode)
 
+        // The visible Sun: a small, very bright disc far away (≈1.7× its real angular size so it
+        // reads on screen) plus a soft glare sprite; HDR + bloom do the rest.
+        sunNode = SCNNode()
+        let disc = SCNSphere(radius: 7)
+        let discMaterial = SCNMaterial()
+        discMaterial.lightingModel = .constant
+        discMaterial.diffuse.contents = NSColor.black
+        discMaterial.emission.contents = NSColor(red: 1.0, green: 0.96, blue: 0.88, alpha: 1)
+        discMaterial.emission.intensity = 14
+        disc.materials = [discMaterial]
+        sunNode.addChildNode(SCNNode(geometry: disc))
 
-    // MARK: - Solar System
-    
-    private func addSolarSystem() {
-        // CRITICAL: Add Sun explicitly first (not in allPlanets array)
-        let sunNode = PlanetFactory.createPlanet(PlanetFactory.PlanetData.sun)
-        sunNode.position = SCNVector3(-100, 20, -100) // Move Sun to background
+        let glare = SCNPlane(width: 160, height: 160)
+        let glareMaterial = SCNMaterial()
+        glareMaterial.lightingModel = .constant
+        glareMaterial.diffuse.contents = NSColor.black
+        glareMaterial.emission.contents = NSColor(red: 1.0, green: 0.9, blue: 0.75, alpha: 1)
+        glareMaterial.emission.intensity = 1.4
+        glareMaterial.transparent.contents = Self.glowTexture(falloff: [1, 0.22, 0.05, 0.012, 0])
+        glareMaterial.blendMode = .add
+        glareMaterial.writesToDepthBuffer = false
+        glare.materials = [glareMaterial]
+        let glareNode = SCNNode(geometry: glare)
+        glareNode.constraints = [SCNBillboardConstraint()]
+        sunNode.addChildNode(glareNode)
         scene.rootNode.addChildNode(sunNode)
-        
-        // Point light emanating from Sun
-        let sunLight = SCNNode()
-        sunLight.light = SCNLight()
-        sunLight.light?.type = .omni
-        sunLight.light?.intensity = 600 // ponytail: was 5000→2500→1200→600
-        sunLight.light?.temperature = 6500
-        sunLight.light?.color = NSColor(red: 1.0, green: 0.9, blue: 0.8, alpha: 1.0)
-        sunLight.light?.attenuationStartDistance = 0
-        sunLight.light?.attenuationEndDistance = 1000
-        sunLight.position = sunNode.position
-        scene.rootNode.addChildNode(sunLight)
-        
-        // FAKE BLOOM: Add glowing shells around the Sun
-        // Inner Glow
-        let sunGlowGeo = SCNSphere(radius: 12.0)
-        sunGlowGeo.segmentCount = 48
-        let glowMat = SCNMaterial()
-        glowMat.diffuse.contents = NSColor.clear
-        glowMat.emission.contents = NSColor(red: 1.0, green: 0.6, blue: 0.1, alpha: 1.0)
-        glowMat.transparencyMode = .aOne
-        glowMat.transparent.contents = NSColor(white: 1.0, alpha: 0.1)
-        glowMat.isDoubleSided = false
-        glowMat.cullMode = .back
-        sunGlowGeo.materials = [glowMat]
-        let glowNode = SCNNode(geometry: sunGlowGeo)
-        glowNode.opacity = 0.12
-        glowNode.position = sunNode.position
-        scene.rootNode.addChildNode(glowNode)
-        
-        // Outer Corona
-        let coronaGeo = SCNSphere(radius: 18.0)
-        coronaGeo.segmentCount = 48
-        let coronaMat = SCNMaterial()
-        coronaMat.diffuse.contents = NSColor.clear
-        coronaMat.emission.contents = NSColor(red: 1.0, green: 0.4, blue: 0.0, alpha: 1.0)
-        coronaMat.transparencyMode = .aOne
-        coronaMat.transparent.contents = NSColor(white: 1.0, alpha: 0.04)
-        coronaMat.isDoubleSided = false
-        coronaGeo.materials = [coronaMat]
-        let coronaNode = SCNNode(geometry: coronaGeo)
-        coronaNode.opacity = 0.08
-        coronaNode.position = sunNode.position
-        scene.rootNode.addChildNode(coronaNode)
-        
-        // Add all 8 planets
-        for planetData in PlanetFactory.PlanetData.allPlanets {
-            let planetNode = PlanetFactory.createPlanet(planetData)
-            
-            // CENTER EARTH FIX
-            if planetData.name == "Earth" {
-                planetNode.position = SCNVector3(0, 0, 0)
-                addEarthClouds(parent: planetNode, cloudTexture: TextureManager.shared.load(named: "earth_8k_clouds"))
-                addEarthAtmosphere(parent: planetNode)
-                earthNode = planetNode
-            }
-            
-            scene.rootNode.addChildNode(planetNode)
-        }
     }
-    
+
+    // MARK: - Earth
+
+    private func addEarth() {
+        let textures = TextureManager.shared.loadEarthTextures()
+
+        let earthGeometry = SCNSphere(radius: 2.0)
+        earthGeometry.segmentCount = 192
+        let earthMaterial = SCNMaterial()
+        earthMaterial.lightingModel = .blinn
+        earthMaterial.diffuse.contents = textures.day ?? NSColor(red: 0.1, green: 0.25, blue: 0.5, alpha: 1)
+        earthMaterial.emission.contents = textures.night
+        earthMaterial.emission.intensity = 1.6
+        earthMaterial.specular.contents = NSColor(white: 0.55, alpha: 1)
+        earthMaterial.shininess = 30
+        PlanetFactory.applyHighQualityFiltering(to: earthMaterial)
+        earthMaterial.shaderModifiers = [.surface: Self.earthSurfaceShader]
+        earthGeometry.materials = [earthMaterial]
+        sunAwareMaterials.append(earthMaterial)
+
+        let earth = SCNNode(geometry: earthGeometry)
+        earth.name = "Earth"
+        scene.rootNode.addChildNode(earth)
+        earthNode = earth
+
+        // Clouds: lit white over black, screen-blended — they brighten the day side and vanish on the
+        // night side, without the old transparent-shell trick that greyed the whole globe.
+        if let cloudTexture = textures.clouds {
+            let cloudGeometry = SCNSphere(radius: 2.012)
+            cloudGeometry.segmentCount = 128
+            let cloudMaterial = SCNMaterial()
+            cloudMaterial.lightingModel = .lambert
+            cloudMaterial.diffuse.contents = cloudTexture
+            cloudMaterial.blendMode = .screen
+            cloudMaterial.writesToDepthBuffer = false
+            PlanetFactory.applyHighQualityFiltering(to: cloudMaterial)
+            cloudGeometry.materials = [cloudMaterial]
+            let clouds = SCNNode(geometry: cloudGeometry)
+            clouds.name = "Earth_Clouds"
+            clouds.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 1800)))  // weather drift
+            earth.addChildNode(clouds)
+        }
+
+        // Atmosphere: a shell whose shader integrates a thin exponential haze along each view ray, so
+        // the glow hugs the limb, turns orange along the terminator, and flares when backlit.
+        let atmosphereGeometry = SCNSphere(radius: 2.12)
+        atmosphereGeometry.segmentCount = 128
+        let atmosphereMaterial = SCNMaterial()
+        atmosphereMaterial.lightingModel = .constant
+        atmosphereMaterial.blendMode = .add
+        atmosphereMaterial.writesToDepthBuffer = false
+        atmosphereMaterial.shaderModifiers = [.fragment: Self.atmosphereShader]
+        atmosphereGeometry.materials = [atmosphereMaterial]
+        sunAwareMaterials.append(atmosphereMaterial)
+        earth.addChildNode(SCNNode(geometry: atmosphereGeometry))
+    }
+
+    /// City lights only on the night side, fading in through twilight; sun glint only on water (the
+    /// day map's oceans are where blue clearly beats red — no separate specular map is bundled).
+    private static let earthSurfaceShader = """
+    #pragma arguments
+    float3 sunDir;
+    #pragma body
+    float3 L = normalize((scn_frame.viewTransform * float4(sunDir, 0.0)).xyz);
+    float ndl = dot(_surface.normal, L);
+    _surface.emission.rgb *= smoothstep(0.10, -0.15, ndl);
+    float water = smoothstep(0.03, 0.12, _surface.diffuse.b - _surface.diffuse.r);
+    _surface.specular.rgb *= water;
+    """
+
+    /// View space throughout. b = how close the view ray passes to Earth's centre, in Earth radii.
+    private static let atmosphereShader = """
+    #pragma arguments
+    float3 sunDir;
+    #pragma body
+    float3 c = (scn_node.modelViewTransform * float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    float3 v = normalize(_surface.position);
+    float3 closest = v * dot(c, v) - c;
+    float b = length(closest) / 2.0;
+    float h = b - 1.0;
+    float glow = h > 0.0 ? exp(-h / 0.011) : 0.12 * pow(saturate(b), 12.0);
+    float3 L = normalize((scn_frame.viewTransform * float4(sunDir, 0.0)).xyz);
+    float3 n = h > 0.0 ? normalize(closest) : normalize(_surface.normal);
+    float mu = dot(n, L);
+    float day = smoothstep(-0.20, 0.30, mu);
+    float dusk = exp(-(mu * mu) / 0.02);
+    // Forward scattering (looking toward the Sun) brightens the limb itself, not the haze over the disc.
+    float back = h > 0.0 ? pow(saturate(dot(v, L)), 8.0) : 0.0;
+    float3 col = float3(0.30, 0.58, 1.0) * day + float3(1.0, 0.42, 0.14) * dusk * (0.4 + 2.0 * back);
+    _output.color = float4(col * glow * (1.2 + 3.0 * back), 1.0);
+    """
+
     // MARK: - Starfield
-    
+
     private func addStarfield() {
-        // Create a simple black background sphere
-        let backgroundGeometry = SCNSphere(radius: 5000)
-        backgroundGeometry.segmentCount = 16
-        
-        let backgroundMaterial = SCNMaterial()
-        backgroundMaterial.diffuse.contents = NSColor.black // Clean black background
-        // backgroundMaterial.diffuse.contents = loadTexture(named: "starfield_8k") // DISABLED: Causing pixelated noise look
-        backgroundMaterial.isDoubleSided = true
-        backgroundMaterial.cullMode = .front
-        backgroundMaterial.lightingModel = .constant
-        
-        backgroundGeometry.materials = [backgroundMaterial]
-        
-        let backgroundNode = SCNNode(geometry: backgroundGeometry)
-        backgroundNode.name = "Background"
-        scene.rootNode.addChildNode(backgroundNode)
-        
-        // Stars: one particle system instead of ~5000 individual SCNSphere mesh nodes — same random
-        // sphere-surface distribution as before, far fewer draw calls, and native per-particle twinkle.
+        // One particle system: random sphere-surface distribution, one-time birth burst, per-particle
+        // twinkle via a property controller (desynced by jittered lifespans).
         let stars = SCNParticleSystem()
         stars.emitterShape = SCNSphere(radius: 4000)
         stars.birthLocation = .surface
         stars.loops = false
         stars.emissionDuration = 1
-        stars.birthRate = 5000
-        // Long, jittered lifespan so stars persist for the screensaver's run and desync their
-        // twinkle phase (the property controller animation is expressed over each particle's own
-        // life fraction, so variation in life length staggers the cycle across particles).
+        stars.birthRate = 6000
         stars.particleLifeSpan = 1_000_000
         stars.particleLifeSpanVariation = 200_000
-        stars.particleSize = 1.2
-        stars.particleSizeVariation = 0.8
-        stars.particleColor = NSColor.white
-        stars.particleColorVariation = SCNVector4(0.1, 0.1, 0.05, 0) // white to blue-white to yellow-white
-        stars.particleImage = NatureVsNoiseView.starGlowTexture
+        stars.particleSize = 2.6
+        stars.particleSizeVariation = 2.2
+        stars.particleColor = NSColor(white: 0.85, alpha: 1)
+        stars.particleColorVariation = SCNVector4(0.1, 0.15, 0.25, 0)
+        stars.particleIntensity = 0.7
+        stars.particleIntensityVariation = 0.6
+        stars.particleImage = Self.glowTexture(falloff: [1, 0.6, 0.15, 0])
         stars.blendMode = .additive
         stars.isAffectedByGravity = false
         stars.sortingMode = .none
 
         let twinkle = CAKeyframeAnimation(keyPath: "opacity")
-        twinkle.values = [1.0, 0.35, 1.0]
+        twinkle.values = [1.0, 0.45, 1.0]
         twinkle.keyTimes = [0, 0.5, 1]
         twinkle.duration = 3.0
         twinkle.repeatCount = .greatestFiniteMagnitude
@@ -706,336 +453,204 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         scene.rootNode.addChildNode(starContainer)
     }
 
-    /// Soft white radial gradient shared by every star particle — same generation technique as the
-    /// satellite glow sprite (SatelliteRenderer.glowSpriteTexture), duplicated locally to keep the
-    /// two renderers independent.
-    private static let starGlowTexture: NSImage = {
-        let size = NSSize(width: 32, height: 32)
+    /// White radial falloff; `falloff` gives alpha at evenly spaced radii from centre to edge.
+    private static func glowTexture(falloff: [CGFloat]) -> NSImage {
+        let size = NSSize(width: 128, height: 128)
         let image = NSImage(size: size)
         image.lockFocus()
         let center = NSPoint(x: size.width / 2, y: size.height / 2)
-        NSGradient(colors: [
-            NSColor(white: 1.0, alpha: 1.0),
-            NSColor(white: 1.0, alpha: 0.0)
-        ])?.draw(fromCenter: center, radius: 0, toCenter: center, radius: size.width / 2, options: [])
+        let colors = falloff.map { NSColor(white: 1, alpha: $0) }
+        var locations = falloff.indices.map { CGFloat($0) / CGFloat(falloff.count - 1) }
+        NSGradient(colors: colors, atLocations: &locations, colorSpace: .deviceRGB)?
+            .draw(fromCenter: center, radius: 0, toCenter: center, radius: size.width / 2, options: [])
         image.unlockFocus()
         return image
-    }()
-
-    // MARK: - Satellites
-
-    private func addSatellites() {
-        guard satelliteManager != nil else { return }
-        addSatellitesSceneKit()
-    }
-
-    /// SceneKit satellite rendering.
-    ///
-    /// CRITICAL: this rebuilds satellite trail geometry per tick, throttled inside SatelliteRenderer.
-    /// A prior version of this codebase ran this alongside a second (now-removed) Metal swarm
-    /// renderer with its own full-catalog upload, and the two paths' combined per-frame allocation
-    /// leaked to 23GB (OOM). Keep this the single satellite render path — don't reintroduce a second.
-    private func addSatellitesSceneKit() {
-        guard let satelliteManager = satelliteManager,
-              let satelliteRenderer = satelliteRenderer else { return }
-
-        var positions: [SIMD3<Float>] = []
-        var colors: [SIMD4<Float>] = []
-        var velocities: [SIMD3<Float>] = []
-        var names: [String] = []
-        var classifications: [SatelliteClass] = []
-        var ages: [Double] = []
-
-        let earthOffset = SIMD3<Float>(x: 0, y: 0, z: 0)
-        let safeMaxSatellites = qualityLevel.maxSatellites
-        
-        let scale: Float = 2.0 / 6371.0
-
-        // ponytail: raw prefix(50) landed entirely inside one contiguous source block (TLE
-        // files list Starlink as one huge run) — every visible satellite was Starlink. Stride
-        // across the whole catalog instead so the sample actually spans categories.
-        let allSatellites = satelliteManager.satellites
-        let satellites: [SatelliteManager.Satellite]
-        if allSatellites.count <= safeMaxSatellites {
-            satellites = allSatellites
-        } else {
-            let step = max(1, allSatellites.count / safeMaxSatellites)
-            satellites = Swift.stride(from: 0, to: allSatellites.count, by: step)
-                .prefix(safeMaxSatellites)
-                .map { allSatellites[$0] }
-        }
-        
-        for satellite in satellites {
-            let (position, velocity) = satelliteManager.getPositionAndVelocity(for: satellite, at: animationTime)
-
-            positions.append(SIMD3<Float>(
-                Float(position.x) * scale,
-                Float(position.y) * scale,
-                Float(position.z) * scale
-            ))
-            colors.append(satelliteManager.colorForSatellite(satellite))
-            velocities.append(SIMD3<Float>(velocity))
-            names.append(satellite.name)
-            classifications.append(satelliteManager.classifySatellite(satellite))
-            ages.append(satelliteManager.calculateAge(satellite))
-        }
-
-        satelliteRenderer.updateSatellites(
-            positions: positions,
-            colors: colors,
-            velocities: velocities,
-            names: names,
-            classifications: classifications,
-            ages: ages,
-            earthOffset: earthOffset
-        )
-
-        if qualityLevel >= .medium {
-            satelliteRenderer.addMotionTrails(positions: positions, velocities: velocities, earthOffset: earthOffset)
-        }
-    }
-
-    private func updateSatellites() {
-        animationTime += 0.1
-        addSatellites()
     }
 
     // MARK: - Animation
-    
+
     override func animateOneFrame() {
-        // Track first frame render
         if !firstFrameRendered, sceneView != nil {
             firstFrameRendered = true
             firstFrameTime = Date().timeIntervalSince1970
-            let setupDuration = firstFrameTime - setupStartTime
             logDiagnostics("FIRST_FRAME", details: [
-                "setupDuration": String(format: "%.3f", setupDuration),
-                "totalDuration": String(format: "%.3f", firstFrameTime - setupStartTime)
+                "setupDuration": String(format: "%.3f", firstFrameTime - setupStartTime)
             ])
         }
-        
-        // Update Audio System
-        if let audioController = audioController {
-            guard let cameraPivot = cameraPivot else { return }
-            
-            // Calculate camera world position (pivot + offset)
-            // In our setup, cameraPivot moves, camera is child.
-            // World Pos ≈ Pivot Pos (since camera is relatively close)
-            let currentPos = cameraPivot.presentation.position
-            
-            // Find nearest planet for audio context
-            // Planets are at known X positions (0, 15, 20, 30, 40, 80, 120, 160, 200)
-            let nearest = findNearestPlanet(to: currentPos)
-            
-            audioController.update(cameraPosition: currentPos, targetNode: nearest)
+        guard setupComplete, let manager = satelliteManager else { return }
+
+        // Rebuild the swarm when the catalog changes (launch, hourly refresh) or once the shader's
+        // float clock has run two simulated days — keeps per-vertex precision well under a pixel.
+        let jd = simJD
+        if manager.catalogGeneration != swarmGeneration || jd - swarm.referenceJD > 2 {
+            swarmGeneration = manager.catalogGeneration
+            // The render thread sets the swarm's uniforms every frame; hold SceneKit's lock so it
+            // never sees a half-swapped geometry/material set.
+            SCNTransaction.lock()
+            swarm.rebuild(manager.satellites, classify: manager.classifySatellite, referenceJD: jd,
+                          pixelScale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+            swarm.node.childNode(withName: "ISS_Orbit", recursively: false)?.isHidden = !FeatureFlags.showTrails
+            SCNTransaction.unlock()
+            logToFile("Swarm rebuilt: \(swarm.renderedCount) objects")
         }
-        
-        // Update UI
+
+        audioController?.update(cameraPosition: cameraNode.position, targetNode: earthNode)
+
         if let hud = hudOverlay {
-            // Calculate approximate altitude from camera position
-            let cameraDist = sqrt(
-                cameraNode.position.x * cameraNode.position.x +
-                cameraNode.position.y * cameraNode.position.y +
-                cameraNode.position.z * cameraNode.position.z
-            )
-            cameraNode.camera?.focusDistance = cameraDist
-
-            // Convert SceneKit units to km (Earth radius = 2.0 in SceneKit, 6371km in reality)
-            let altitudeKm = max(0, (cameraDist - 2.0) * 3185.5)
-            let velocity = 7.8 - (altitudeKm / 20000.0)  // Approximate orbital velocity
-            
-            // Update HUD with current state
-            hud.updateCamera(altitude: altitudeKm, velocity: max(3.0, velocity))
-            hud.updateStats(satelliteCount: qualityLevel.maxSatellites, fps: 60)
-
-            // Feed the telemetry dashboard + classification legend (census is cached in the manager)
-            hud.updateCensus(satelliteManager.census)
-
-            let targetName = findNearestPlanet(to: cameraNode.position)?.name ?? "DEEP SPACE"
-            // Contextual-focus inclination: representative tracked-object inclination (cached)
-            hud.updateFocus(name: targetName, inclination: representativeInclination)
-            let coords = String(format: "%.1f, %.1f, %.1f", cameraNode.position.x, cameraNode.position.y, cameraNode.position.z)
-            // Adjust HUD text for current mode
-            if currentViewMode == .groundStellarium {
-                hud.updateTarget("STELLARIUM MODE", coordinates: "SURFACE")
-            } else {
-                hud.updateTarget(targetName, coordinates: coords)
+            hud.updateCensus(manager.census)
+            if let iss = swarm.iss {
+                let t = iss.telemetry(at: swarm.simSeconds(at: jd))
+                hud.updateCamera(altitude: t.altitudeKm, velocity: t.speedKmS)
+                hud.updateFocus(name: "ISS", inclination: iss.inclination * 180 / .pi)
             }
-        }
-        
-        // Viewpoint Cycling
-        let currentTime = Date().timeIntervalSince1970
-        if currentTime - lastViewModeSwitchTime > 30.0 { // Switch perspective every 30 seconds
-            lastViewModeSwitchTime = currentTime
-            
-            SCNTransaction.begin()
-            SCNTransaction.animationDuration = 2.0
-            SCNTransaction.animationTimingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            
-            if currentViewMode == .cinematicOrbit {
-                currentViewMode = .groundStellarium
-                sceneView?.pointOfView = groundCameraNode
-            } else {
-                currentViewMode = .cinematicOrbit
-                sceneView?.pointOfView = cameraNode
-            }
-            
-            SCNTransaction.commit()
         }
     }
-    
+
     // MARK: - SCNSceneRendererDelegate
-    
+
     func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
-        // Called every frame - can be used for per-frame diagnostics
-        if !firstFrameRendered {
-            firstFrameRendered = true
-            firstFrameTime = Date().timeIntervalSince1970
-            let setupDuration = firstFrameTime - setupStartTime
-            logDiagnostics("FIRST_FRAME_RENDERED", details: [
-                "setupDuration": String(format: "%.3f", setupDuration)
-            ])
-        }
-        
-        // Update satellite positions. The autorelease pool reclaims per-tick value temporaries;
-        // it does NOT by itself stop the SceneKit-fallback trail leak (measured: geometry is
-        // retained by the node graph, not autoreleased) — that path is fixed separately by
-        // reusing geometry instead of rebuilding it. In Metal mode this does almost no work now.
-        let deltaTime = time - lastUpdateTime
-        if deltaTime >= qualityLevel.updateInterval {
-            autoreleasepool {
-                updateSatellites()
-            }
-            lastUpdateTime = time
-        }
+        let jd = simJD
+        let sun = Astro.scene(Astro.sunDirectionECI(jd: jd))
+        let sunF = SIMD3<Float>(sun)
 
-    }
+        // Earth turns at sidereal rate under the inertial (ECI) frame the satellites live in.
+        // +π/2 because SCNSphere maps longitude 0 to +Z (measured with the preview harness).
+        earthNode?.simdEulerAngles = SIMD3(0, Float(Astro.gmst(jd: jd) + .pi / 2), 0)
 
+        sunNode.simdPosition = sunF * 900
+        sunLightNode.simdPosition = sunF * 50
+        sunLightNode.simdLook(at: .zero)
+        let sunVector = SCNVector3(sunF.x, sunF.y, sunF.z)
+        for m in sunAwareMaterials { m.setValue(sunVector, forKey: "sunDir") }
 
-    private func findNearestPlanet(to position: SCNVector3) -> SCNNode? {
-        // Simple heuristic based on X position
-        // This relies on the linear layout of current implementation
-        var minDistance: CGFloat = 10000
-        var nearest: SCNNode? = nil
-        
-        scene?.rootNode.childNodes.forEach { node in
-            // Filter for planets (names match PlanetData)
-            if ["Sun", "Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"].contains(node.name) {
-                let dist = abs(node.position.x - position.x) // Only care about X for this linear tour
-                if dist < minDistance {
-                    minDistance = dist
-                    nearest = node
-                }
+        swarm.update(simJD: jd, sun: sunF)
+        planets?.update(jd: jd)
+
+        let t = CACurrentMediaTime() - startMediaTime + directorOffset
+        var sky = CameraDirector.Sky(sun: sun)
+        let loop = Int((t / CameraDirector.loopLength).rounded(.down))
+        if loop != featuredLoop {                // a new planet each loop, picked away from its shot
+            featuredLoop = loop
+            featured = planets?.featured(loop: loop, sun: sun)
+            if let f = featured {
+                let d = SIMD3<Double>(f.node.simdPosition)
+                logToFile(String(format: "Featured planet: %@ at %.0f units, %.0f° from the Sun", f.node.name ?? "?",
+                                 simd_length(d), acos(simd_dot(simd_normalize(d), sun)) * 180 / .pi))
             }
         }
-        return nearest
+        if let featured {
+            sky.planet = SIMD3<Double>(featured.node.simdPosition)
+            sky.planetRadius = featured.framingRadius
+        }
+        let pose = CameraDirector.pose(at: t, sky: sky)
+        cameraNode.simdPosition = SIMD3<Float>(pose.eye)
+        cameraNode.simdLook(at: SIMD3<Float>(pose.target), up: SIMD3<Float>(pose.up), localFront: SIMD3(0, 0, -1))
+        cameraNode.camera?.fieldOfView = pose.fov
     }
-    
+
     override var hasConfigureSheet: Bool {
         return true
     }
-    
+
     override var configureSheet: NSWindow? {
         return SettingsController.shared.makeConfigureSheet()
     }
-    
-    // MARK: - Hardware Detection
-    
-    private func detectHardware() -> HardwareCapabilities {
-        var capabilities = HardwareCapabilities()
-        
-        // Check for Metal support
-        if let device = MTLCreateSystemDefaultDevice() {
-            capabilities.supportsAppleSilicon = device.supportsFamily(.apple7) || 
-                                                 device.supportsFamily(.apple6) ||
-                                                 device.supportsFamily(.apple5)
-            capabilities.metalDeviceName = device.name
-            
-            // Determine tier based on device capabilities
-            if device.supportsFamily(.apple7) {
-                capabilities.tier = .ultra  // M1 Pro/Max/Ultra, M2, M3
-            } else if device.supportsFamily(.apple6) {
-                capabilities.tier = .high   // M1, A14+
-            } else if device.supportsFamily(.apple5) {
-                capabilities.tier = .medium // A12, A13
-            } else {
-                capabilities.tier = .low    // Older devices
+}
+
+// MARK: - Camera Director
+
+/// A loop of slow, composed shots, cross-faded into each other. A pure function of (time, Sun
+/// direction): no SCNActions, no cuts, nothing to drift or jitter. Shots are placed relative to
+/// the Sun so the framing always has a lit side, a terminator, and night-side city lights.
+enum CameraDirector {
+    struct Pose { var eye: SIMD3<Double>; var target: SIMD3<Double>; var fov: Double; var up = SIMD3<Double>(0, 1, 0) }
+
+    static let shotLength = 50.0
+    static let blendLength = 14.0
+    static var loopLength: Double { shotLength * Double(shots.count) }
+    /// Where a session starts: 8 s on the wide view of the whole swarm, then the swoop into shot 1.
+    static var opening: Double { loopLength - blendLength - 8 }
+
+    struct Sky {
+        var sun: SIMD3<Double>
+        var sunAz: Double { atan2(-sun.z, sun.x) }
+        var planet = SIMD3<Double>(200, 0, 0)    // featured planet's position, scene units
+        var planetRadius = 5.0                   // including rings
+    }
+
+    /// Point at radius `r` around Earth: azimuth `az` east of the subsolar meridian, elevation `el`
+    /// above the equator (radians).
+    static func around(_ sunAz: Double, az: Double, el: Double, r: Double) -> SIMD3<Double> {
+        let a = sunAz + az
+        return SIMD3(cos(el) * cos(a), sin(el), -cos(el) * sin(a)) * r
+    }
+
+    /// Point at radius `r` on the great circle through the Sun and due east, `phi` radians from the
+    /// Sun (negative = toward the dawn side). Keeps the Sun exactly in the plane of travel.
+    static func sunPlane(_ sun: SIMD3<Double>, phi: Double, r: Double) -> SIMD3<Double> {
+        let east = simd_normalize(simd_cross(SIMD3(0, 1, 0), sun))
+        return (sun * cos(phi) + east * sin(phi)) * r
+    }
+
+    /// Each shot gets its local clock `u` in 0...shotLength+blendLength and the sky.
+    static let shots: [(_ u: Double, _ sky: Sky) -> Pose] = [
+        // Dusk terminator: day, night and the swarm streaming across both; orbiting and pushing in.
+        { u, sky in Pose(eye: around(sky.sunAz, az: 1.50 + 0.010 * u, el: 0.30 - 0.0015 * u, r: 9.6 - 0.028 * u),
+                         target: around(sky.sunAz, az: 1.50 + 0.010 * u - 0.9, el: 0.0, r: 0.9), fov: 40) },
+        // Sunrise, low over the night side. Horizon dip from r=3.05 is 49°, so starting 145° from the
+        // Sun puts it ~6° below the limb; the drift lifts it over the horizon about halfway through.
+        { u, sky in
+            let phi = -2.53 + 0.0032 * u
+            let eye = sunPlane(sky.sun, phi: phi, r: 3.05)
+            return Pose(eye: eye, target: sunPlane(sky.sun, phi: phi + 0.95, r: 2.35), fov: 55, up: simd_normalize(eye))
+        },
+        // Planetrise: this loop's planet hanging over Earth's limb with the swarm between them, on a
+        // long lens from behind Earth. The slow push-in slides the swarm against the planet.
+        { u, sky in
+            let p = simd_normalize(sky.planet)
+            let up = simd_normalize(SIMD3<Double>(0, 1, 0) - p * p.y)        // planet above Earth on screen
+            let f = min(24, max(9, asin(sky.planetRadius / simd_length(sky.planet)) * 180 / .pi * 9)) * .pi / 180
+            let r = 10.5 - 0.03 * u
+            let gap = asin(2 / r) + 0.33 * f                                  // Earth centre → planet, seen from the eye
+            var beta = gap, eye = SIMD3<Double>.zero, q = p
+            for _ in 0..<3 {                                                  // settle the eye's parallax on the planet
+                eye = (up * sin(beta) - p * cos(beta)) * r
+                q = simd_normalize(sky.planet - eye)
+                beta += gap - acos(min(1, simd_dot(-eye / r, q)))
             }
-            
-            // Check for unified memory (Apple Silicon indicator)
-            capabilities.hasUnifiedMemory = device.hasUnifiedMemory
-            
-            #if DEBUG
-            print("🔧 Hardware Detection:")
-            print("   Device: \(device.name)")
-            print("   Apple Silicon: \(capabilities.supportsAppleSilicon)")
-            print("   Unified Memory: \(capabilities.hasUnifiedMemory)")
-            print("   Tier: \(capabilities.tier)")
-            #endif
-        }
-        
-        return capabilities
-    }
-}
+            let toEarth = -eye / r
+            let across = simd_normalize(q - toEarth * simd_dot(q, toEarth))
+            let view = toEarth * cos(gap - 0.12 * f) + across * sin(gap - 0.12 * f)
+            return Pose(eye: eye, target: eye + view * 20, fov: f * 180 / .pi, up: across)
+        },
+        // Over the pole: the orbital shells' structure as Earth turns beneath.
+        { u, sky in Pose(eye: around(sky.sunAz, az: 0.9 + 0.006 * u, el: 1.05, r: 9.5),
+                         target: .zero, fov: 44) },
+        // Pull back: LEO cloud, the navigation shells, the geostationary ring.
+        { u, sky in Pose(eye: around(sky.sunAz, az: 2.05 + 0.005 * u, el: 0.36, r: 36),
+                         target: .zero, fov: 40) },
+    ]
 
-// MARK: - Hardware Capabilities
+    static func pose(at t: Double, sky: Sky) -> Pose {
+        let k = Int(t / shotLength)
+        let u = t - Double(k) * shotLength                // 0..<shotLength
+        let current = shots[k % shots.count](u + blendLength, sky)
+        let into = u - (shotLength - blendLength)
+        guard into > 0 else { return current }
+        let next = shots[(k + 1) % shots.count](into, sky)
+        let w = into / blendLength
+        return mix(current, next, w * w * w * (w * (w * 6 - 15) + 10))   // smootherstep
+    }
 
-struct HardwareCapabilities: CustomStringConvertible {
-    var supportsAppleSilicon: Bool = false
-    var hasUnifiedMemory: Bool = false
-    var metalDeviceName: String = "Unknown"
-    var tier: HardwareTier = .medium
-    
-    var description: String {
-        return "\(metalDeviceName) (\(tier), Apple Silicon: \(supportsAppleSilicon))"
-    }
-}
-
-enum HardwareTier: Int, Comparable {
-    case low = 0
-    case medium = 1
-    case high = 2
-    case ultra = 3
-    
-    static func < (lhs: HardwareTier, rhs: HardwareTier) -> Bool {
-        return lhs.rawValue < rhs.rawValue
-    }
-}
-
-// MARK: - Quality Level
-
-enum QualityLevel: Int, Comparable {
-    case low = 0
-    case medium = 1
-    case high = 2
-    case ultra = 3
-    
-    /// Maximum satellites to render at this quality level
-    var maxSatellites: Int {
-        switch self {
-        case .low: return 200      // SceneKit safe limit
-        case .medium: return 500   // SceneKit acceptable
-        case .high: return 1000    // Metal capable only
-        case .ultra: return 5000   // Metal high-end only
-        }
-    }
-    
-    /// Update interval in seconds
-    var updateInterval: TimeInterval {
-        switch self {
-        case .low: return 0.2      // 5 FPS updates
-        case .medium: return 0.1   // 10 FPS updates
-        case .high: return 0.05    // 20 FPS updates
-        case .ultra: return 0.033  // 30 FPS updates
-        }
-    }
-    
-    /// Whether to show motion trails
-    var showTrails: Bool {
-        return self >= .medium
-    }
-    
-    static func < (lhs: QualityLevel, rhs: QualityLevel) -> Bool {
-        return lhs.rawValue < rhs.rawValue
+    /// Eye travels on a sphere (slerp direction, log-lerp radius) so blends swing around Earth
+    /// rather than cutting through it.
+    static func mix(_ a: Pose, _ b: Pose, _ w: Double) -> Pose {
+        let ra = simd_length(a.eye), rb = simd_length(b.eye)
+        let r = exp(log(ra) + (log(rb) - log(ra)) * w)
+        let da = a.eye / ra, db = b.eye / rb
+        let theta = acos(max(-1, min(1, simd_dot(da, db))))
+        let d = theta < 1e-4 ? da : (da * sin((1 - w) * theta) + db * sin(w * theta)) / sin(theta)
+        return Pose(eye: d * r, target: a.target + (b.target - a.target) * w, fov: a.fov + (b.fov - a.fov) * w,
+                    up: simd_normalize(a.up + (b.up - a.up) * w))
     }
 }

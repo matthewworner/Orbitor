@@ -23,6 +23,10 @@ class SatelliteManager {
         let meanAnomaly: Double
         let meanMotion: Double
         let revolutionNumber: Int
+        /// From the catalog, not a published orbit: real size/shape/tilt, estimated orientation and phase.
+        var isApproximate = false
+        /// Dead satellite, rocket body or fragment (counted as debris whatever its name says).
+        var isDefunct = false
 
         // Derived properties
         var country: String {
@@ -35,18 +39,12 @@ class SatelliteManager {
             return "UNK"
         }
 
+        /// CelesTrak names fragments "<PARENT> DEB" and spent stages "<VEHICLE> R/B". The old
+        /// substring list ("debris", "cap", "lens"…) matched none of the 2,684 real fragments and
+        /// did match CAPELLA radar satellites.
         var isDebris: Bool {
-            // Classify as debris based on name patterns
-            let lowerName = name.lowercased()
-            return lowerName.contains("debris") ||
-                   lowerName.contains("fragment") ||
-                   lowerName.contains("slag") ||
-                   lowerName.contains("shroud") ||
-                   lowerName.contains("bolt") ||
-                   lowerName.contains("cap") ||
-                   lowerName.contains("clamp") ||
-                   lowerName.contains("lens") ||
-                   lowerName.contains("cosmos") && lowerName.contains("debris")
+            let upper = name.uppercased()
+            return upper.hasSuffix(" DEB") || upper.contains(" DEB ") || upper.contains("R/B") || upper.contains("DEBRIS")
         }
 
         var organization: String {
@@ -88,7 +86,7 @@ class SatelliteManager {
     private(set) var catalogGeneration: UInt64 = 0
 
     private weak var bundle: Bundle?
-    private let tleFetcher = TLEFetcher()
+    private let tleFetcher: TLEFetcher
     private var updateTimer: Timer?
 
     // MARK: - Orbital Census
@@ -101,6 +99,8 @@ class SatelliteManager {
         var notable = 0
         var active = 0
         var debris = 0
+        /// Objects placed from the catalog (`Satellite.isApproximate`) rather than a published orbit.
+        var approximate = 0
         /// Everything human-made and still functioning (non-debris).
         var activeTotal: Int { iss + starlink + notable + active }
     }
@@ -119,7 +119,8 @@ class SatelliteManager {
         var c = OrbitalCensus()
         c.total = satellites.count
         for s in satellites {
-            switch SatelliteClassifier.classify(name: s.name, isDebris: s.isDebris, country: s.country) {
+            if s.isApproximate { c.approximate += 1 }
+            switch classifySatellite(s) {
             case .iss:             c.iss += 1
             case .starlink:        c.starlink += 1
             case .notable:         c.notable += 1
@@ -134,6 +135,8 @@ class SatelliteManager {
 
     init(bundle: Bundle? = nil) {
         self.bundle = bundle
+        tleFetcher = TLEFetcher(seedFile: (bundle ?? Bundle(for: SatelliteManager.self))
+            .url(forResource: "tle_snapshot", withExtension: "json"))
         loadTLEData()
         startUpdateScheduler()
     }
@@ -144,20 +147,11 @@ class SatelliteManager {
 
     // MARK: - TLE Loading and Parsing
 
+    /// Draw the best catalog we hold right away (cache over bundled snapshot), then refresh if the
+    /// shared 2-hour download slot is free.
     private func loadTLEData() {
-        // First try to load from cache
-        if let cachedData = tleFetcher.loadCachedTLEData() {
-            parseTLEData(cachedData)
-            #if DEBUG
-            print("✅ SatelliteManager: Loaded \(satellites.count) satellites from cache")
-            #endif
-            return
-        }
-
-        // Fallback to bundled files if cache is empty
-        loadBundledTLEData()
-
-        // Start async fetch for fresh data
+        let stored = tleFetcher.storedGroups()
+        if stored.isEmpty { loadBundledTLEData() } else { parseTLEData(stored) }
         fetchFreshTLEData()
     }
 
@@ -176,7 +170,7 @@ class SatelliteManager {
                 parseTLEContent(content, into: &loaded)
             }
         }
-        satellites = loaded
+        satellites = Self.uniqued(loaded)
 
         #if DEBUG
         print("✅ SatelliteManager: Loaded \(satellites.count) satellites from bundle")
@@ -184,6 +178,7 @@ class SatelliteManager {
     }
 
     private func fetchFreshTLEData() {
+        guard tleFetcher.claimFetchSlot() else { return }   // the hourly timer lands here too
         Task {
             do {
                 let freshData = try await tleFetcher.fetchTLEData()
@@ -206,11 +201,15 @@ class SatelliteManager {
         // multi-hour run (the fetch re-fires hourly). Parse into a local first, publish on
         // main so the only thread that ever touches the stored property is main.
         var parsed: [Satellite] = []
-        for (_, content) in data {
+        for (group, content) in data where group != "satcat" {
             parseTLEContent(content, into: &parsed)
         }
+        if let satcat = data["satcat"] {
+            parsed += Self.approximateSatellites(satcat: satcat, excluding: Set(parsed.map(\.catalogNumber)))
+        }
+        let unique = Self.uniqued(parsed)
         DispatchQueue.main.async { [weak self] in
-            self?.satellites = parsed
+            self?.satellites = unique
         }
     }
 
@@ -336,25 +335,17 @@ class SatelliteManager {
         )
     }
 
+    /// TLE epoch → Julian date. Two-digit year (57–99 → 19xx), fractional day-of-year where day 1.0 is
+    /// Jan 1 00:00 UTC. (The previous version divided the leap-year terms as Doubles, which left every
+    /// epoch ~1.5 h off.)
+    static func julianDate(epochYear: Int, epochDay: Double) -> Double {
+        let y = (epochYear < 57 ? 2000 : 1900) + epochYear - 1
+        let jan0 = 1721424.5 + Double(365 * y + y / 4 - y / 100 + y / 400)
+        return jan0 + epochDay
+    }
+
     private func calculateEpoch(epochYear: Int, epochDay: Double) -> Double {
-        // Convert TLE epoch to Julian date
-        let year = epochYear < 57 ? 2000 + epochYear : 1900 + epochYear
-        let dayOfYear = epochDay
-
-        // Simplified Julian date calculation
-        let a = (14 - 1) / 12
-        let y = year + 4800 - a
-        let m = 1 + 12 * a - 3
-
-        let term1 = Double(dayOfYear)
-        let term2 = Double((153 * m + 2) / 5)
-        let term3 = 365 * Double(y)
-        let term4 = Double(y) / 4
-        let term5 = Double(y) / 100
-        let term6 = Double(y) / 400
-        let julianDay = term1 + term2 + term3 + term4 - term5 + term6 - 32045
-
-        return julianDay
+        Self.julianDate(epochYear: epochYear, epochDay: epochDay)
     }
 
     private func parseDerivative(_ str: String) -> Double {
@@ -397,125 +388,212 @@ class SatelliteManager {
         }
     }
     
-    // MARK: - SGP4 Propagation
+    // MARK: - Classification
 
-    /// Time acceleration factor (PRD specifies 50-500× real-time, default 100×)
-    var timeAcceleration: Double = 100.0
-
-    /// Cached SGP4 propagators, keyed by catalog number. The SceneKit fallback path only ever
-    /// queries the first `maxSatellites` (≤ 50), so this cache is naturally bounded. The heavy
-    /// work (`SGP4Propagator.init` runs full SGP4 initialization) used to happen every tick for
-    /// every visible satellite; now it happens at most once per catalog entry.
-    private var propagatorCache: [Int: SGP4Propagator] = [:]
-
-    /// Calculate satellite position and velocity using complete SGP4 algorithm
-    /// - Parameters:
-    ///   - satellite: The satellite to calculate position for
-    ///   - animationTime: Animation time in seconds since app start
-    /// - Returns: Position (km) and velocity (km/s) in ECI frame
-    func getPositionAndVelocity(for satellite: Satellite, at animationTime: Double) -> (position: SIMD3<Double>, velocity: SIMD3<Double>) {
-        let propagator: SGP4Propagator
-        if let cached = propagatorCache[satellite.catalogNumber] {
-            propagator = cached
-        } else {
-            let elements = OrbitalElements(
-                epoch: satellite.epoch,
-                inclination: satellite.inclination,
-                raan: satellite.raan,
-                eccentricity: satellite.eccentricity,
-                argumentOfPerigee: satellite.argumentOfPerigee,
-                meanAnomaly: satellite.meanAnomaly,
-                meanMotion: satellite.meanMotion,
-                bStar: satellite.bStar,
-                revolutionNumber: satellite.revolutionNumber
-            )
-            let p = SGP4Propagator(elements: elements)
-            propagatorCache[satellite.catalogNumber] = p
-            propagator = p
-        }
-
-        // Convert animation time (seconds) to simulated minutes since TLE epoch
-        // Apply time acceleration factor (default 100× real-time per PRD)
-        let realSecondsElapsed = animationTime
-        let simulatedMinutes = (realSecondsElapsed * timeAcceleration) / 60.0
-
-        let result = propagator.propagate(minutesSinceEpoch: simulatedMinutes)
-        return (position: result.position, velocity: result.velocity)
-    }
-
-    // MARK: - Classification Coloring
-
-    /// Muted, classification-driven palette (real trackers color by object type, not by flag).
-    /// Replaces the old per-country neon scheme (electric blue/red/yellow/magenta) that made the
-    /// swarm look like confetti instead of satellites.
-    func colorForSatellite(_ satellite: Satellite) -> SIMD4<Float> {
-        switch classifySatellite(satellite) {
-        case .iss, .notable:
-            return SIMD4<Float>(1.0, 1.0, 0.95, 1.0)   // bright white — hero objects
-        case .starlink:
-            return SIMD4<Float>(0.55, 0.75, 1.0, 1.0)   // cool blue-white
-        case .activeSatellite:
-            return SIMD4<Float>(1.0, 0.82, 0.5, 1.0)    // warm gold
-        case .debris:
-            return SIMD4<Float>(0.5, 0.5, 0.55, 1.0)    // dim grey
-        }
-    }
-
-    /// Point size + brightness for the Metal swarm, keyed off the same classification used for
-    /// color. Debris renders small/dim, hero objects render large/bright — everything else was a
-    /// uniform size, which read as a flat wall of identical dots.
-    func renderSizeAndBrightness(for satellite: Satellite) -> (size: Float, brightness: Float) {
-        switch classifySatellite(satellite) {
-        case .iss, .notable:
-            return (size: 3.0, brightness: 1.0)
-        case .starlink:
-            return (size: 1.5, brightness: 0.85)
-        case .activeSatellite:
-            return (size: 1.5, brightness: 0.9)
-        case .debris:
-            return (size: 0.8, brightness: 0.4)
-        }
-    }
-
-    func velocityColor(intensity: Float) -> SIMD4<Float> {
-        // Color based on orbital velocity (red = fast, blue = slow)
-        let clamped = max(0.0, min(1.0, intensity))
-        return SIMD4<Float>(
-            x: clamped,      // Red increases with speed
-            y: 0.5,
-            z: 1.0 - clamped, // Blue decreases with speed
-            w: 1.0
-        )
-    }
-    
-    // MARK: - Classification & Age
-    
     /// Classify a satellite for visual rendering
     func classifySatellite(_ satellite: Satellite) -> SatelliteClass {
-        return SatelliteClassifier.classify(
-            name: satellite.name,
-            isDebris: satellite.isDebris,
-            country: satellite.country
-        )
+        satellite.isDefunct ? .debris
+            : SatelliteClassifier.classify(name: satellite.name, isDebris: satellite.isDebris, country: satellite.country)
     }
-    
-    /// Calculate satellite age in years since launch
-    func calculateAge(_ satellite: Satellite) -> Double {
-        return SatelliteClassifier.calculateAge(epoch: satellite.epoch)
-    }
-    
-    /// Get all classification data for a batch of satellites
-    func getClassificationData(for satellites: [Satellite]) -> (classifications: [SatelliteClass], ages: [Double]) {
-        var classifications: [SatelliteClass] = []
-        var ages: [Double] = []
-        classifications.reserveCapacity(satellites.count)
-        ages.reserveCapacity(satellites.count)
-        
-        for satellite in satellites {
-            classifications.append(classifySatellite(satellite))
-            ages.append(calculateAge(satellite))
+
+    /// Fixed epoch for catalog-placed objects, so their motion is continuous across swarm rebuilds.
+    static let approximateEpoch = 2461000.5
+
+    /// Every catalogued object CelesTrak publishes no orbit group for — dead satellites, rocket bodies,
+    /// most debris. SATCAT gives each one's real apogee, perigee and inclination (so it sits in the
+    /// right shell, on the right tilt, at the right speed); it doesn't give the orbit's orientation or
+    /// where along it the object is, so those are drawn from the catalog number — the same every run.
+    /// `satcat` is `TLEFetcher.compactSatcat` output: "id,type,ops,inc,apogee,perigee,name" per line.
+    static func approximateSatellites(satcat: String, excluding known: Set<Int>) -> [Satellite] {
+        // JSON hands back a bridged NSString; every Substring parse of it re-copied the whole 1.5 MB
+        // (quadratic: minutes at launch). One native UTF-8 copy up front.
+        var satcat = satcat
+        satcat.makeContiguousUTF8()
+        var out: [Satellite] = []
+        for row in satcat.split(whereSeparator: \.isNewline) {
+            let f = row.split(separator: ",", maxSplits: 6, omittingEmptySubsequences: false)
+            guard f.count == 7, let id = Int(f[0]), !known.contains(id),
+                  let inc = Double(f[3]), let apogee = Double(f[4]), let perigee = Double(f[5]),
+                  apogee >= perigee else { continue }
+            let a = (apogee + perigee) / 2 + Astro.earthRadiusKm
+            var seed = UInt64(id)
+            let operational = f[1] == "PAY" && !f[2].isEmpty && "+PBSX".contains(f[2])
+            out.append(Satellite(
+                name: String(f[6]), catalogNumber: id, classification: "U", internationalDesignator: "",
+                epoch: approximateEpoch, meanMotionFirstDerivative: 0, meanMotionSecondDerivative: 0, bStar: 0,
+                ephemerisType: 0, elementSetNumber: 0, inclination: inc * .pi / 180,
+                raan: splitMix(&seed) * 2 * .pi, eccentricity: (apogee - perigee) / (2 * a),
+                argumentOfPerigee: splitMix(&seed) * 2 * .pi, meanAnomaly: splitMix(&seed) * 2 * .pi,
+                meanMotion: (Astro.mu / (a * a * a)).squareRoot() * 86400 / (2 * .pi), revolutionNumber: 0,
+                isApproximate: true, isDefunct: !operational))
         }
-        
-        return (classifications, ages)
+        return out
+    }
+
+    /// SplitMix64 → uniform [0, 1): a stable, well-mixed pseudo-random stream per catalog number.
+    private static func splitMix(_ state: inout UInt64) -> Double {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return Double((z ^ (z >> 31)) >> 11) / Double(1 << 53)
+    }
+
+    /// CelesTrak groups overlap (every Starlink is also in "active"), so merge by NORAD number —
+    /// otherwise the census double-counts ~10k objects.
+    static func uniqued(_ satellites: [Satellite]) -> [Satellite] {
+        var seen = Set<Int>()
+        return satellites.filter { seen.insert($0.catalogNumber).inserted }
+    }
+}
+
+// MARK: - Astro
+
+/// The little astronomy the scene needs: time, Earth's rotation, the Sun's direction.
+/// Frames: ECI/TEME (x = vernal equinox, z = north pole) maps to SceneKit as (x, z, -y), so +Y is
+/// north. Earth is 2 scene units in radius.
+enum Astro {
+    static let earthRadiusKm = 6378.137
+    static let sceneUnitsPerKm = 2.0 / earthRadiusKm
+    static let mu = 398600.4418          // km³/s²
+    static let j2 = 1.08262668e-3
+
+    static func julianDate(_ date: Date) -> Double { date.timeIntervalSince1970 / 86400 + 2440587.5 }
+
+    /// Greenwich mean sidereal time in radians (IAU 1982 linear term — plenty for visuals).
+    static func gmst(jd: Double) -> Double {
+        let deg = (280.46061837 + 360.98564736629 * (jd - 2451545.0)).truncatingRemainder(dividingBy: 360)
+        return deg * .pi / 180
+    }
+
+    /// Unit vector to the Sun in ECI (Astronomical Almanac low-precision formula, ~0.01°).
+    static func sunDirectionECI(jd: Double) -> SIMD3<Double> {
+        let n = jd - 2451545.0
+        let rad = Double.pi / 180
+        let g = (357.528 + 0.9856003 * n) * rad
+        let lambda = (280.460 + 0.9856474 * n + 1.915 * sin(g) + 0.020 * sin(2 * g)) * rad
+        let eps = (23.439 - 0.0000004 * n) * rad
+        return SIMD3(cos(lambda), cos(eps) * sin(lambda), sin(eps) * sin(lambda))
+    }
+
+    /// ECI → SceneKit axes.
+    static func scene(_ v: SIMD3<Double>) -> SIMD3<Double> { SIMD3(v.x, v.z, -v.y) }
+
+    // MARK: Planets
+
+    enum Planet: Int, CaseIterable { case mercury, venus, mars, jupiter, saturn, uranus, neptune }
+
+    /// JPL "Approximate Positions of the Planets", Table 1 (1800–2050, ~1′): a (AU), e, I, L,
+    /// longitude of perihelion, longitude of node (°) at J2000, then each one's rate per century.
+    private static let elements: [[Double]] = [
+        [0.38709927, 0.20563593, 7.00497902, 252.25032350, 77.45779628, 48.33076593,
+         0.00000037, 0.00001906, -0.00594749, 149472.67411175, 0.16047689, -0.12534081],
+        [0.72333566, 0.00677672, 3.39467605, 181.97909950, 131.60246718, 76.67984255,
+         0.00000390, -0.00004107, -0.00078890, 58517.81538729, 0.00268329, -0.27769418],
+        [1.52371034, 0.09339410, 1.84969142, -4.55343205, -23.94362959, 49.55953891,
+         0.00001847, 0.00007882, -0.00813131, 19140.30268499, 0.44441088, -0.29257343],
+        [5.20288700, 0.04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909,
+         -0.00011607, -0.00013253, -0.00183714, 3034.74612775, 0.21252668, 0.20469106],
+        [9.53667594, 0.05386179, 2.48599187, 49.95424423, 92.59887831, 113.66242448,
+         -0.00125060, -0.00050991, 0.00193609, 1222.49362201, -0.41897216, -0.28867794],
+        [19.18916464, 0.04725744, 0.77263783, 313.23810451, 170.95427630, 74.01692503,
+         -0.00196176, -0.00004397, -0.00242939, 428.48202785, 0.40805281, 0.04240589],
+        [30.06992276, 0.00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574,
+         0.00026291, 0.00005105, 0.00035372, 218.45945325, -0.32241464, -0.00508664],
+    ]
+    private static let earthMoonBarycenter: [Double] = [
+        1.00000261, 0.01671123, -0.00001531, 100.46457166, 102.93768193, 0.0,
+        0.00000562, -0.00004392, -0.01294668, 35999.37244981, 0.32327364, 0.0]
+
+    /// Heliocentric position in AU, equator and equinox of date (the same axes as ECI/TEME).
+    static func heliocentric(_ planet: Planet?, jd: Double) -> SIMD3<Double> {
+        let el = planet.map { elements[$0.rawValue] } ?? earthMoonBarycenter
+        let T = (jd - 2451545.0) / 36525
+        let rad = Double.pi / 180
+        let a = el[0] + el[6] * T, e = el[1] + el[7] * T
+        let I = (el[2] + el[8] * T) * rad, L = el[3] + el[9] * T
+        let peri = el[4] + el[10] * T, node = (el[5] + el[11] * T) * rad
+        let w = peri * rad - node
+        let M = (L - peri).truncatingRemainder(dividingBy: 360) * rad
+        var E = M + e * sin(M)
+        for _ in 0..<6 { E -= (E - e * sin(E) - M) / (1 - e * cos(E)) }
+        let xp = a * (cos(E) - e), yp = a * (1 - e * e).squareRoot() * sin(E)
+        let x = (cos(w) * cos(node) - sin(w) * sin(node) * cos(I)) * xp + (-sin(w) * cos(node) - cos(w) * sin(node) * cos(I)) * yp
+        let y = (cos(w) * sin(node) + sin(w) * cos(node) * cos(I)) * xp + (-sin(w) * sin(node) + cos(w) * cos(node) * cos(I)) * yp
+        let z = sin(w) * sin(I) * xp + cos(w) * sin(I) * yp
+        // J2000 ecliptic → ecliptic and equator of date (general precession, 50″/yr), so planets share
+        // the frame of the TEME satellites, GMST and the almanac Sun. Without it they sit 0.36° off.
+        let p = 1.396971 * T * rad
+        let xd = x * cos(p) - y * sin(p), yd = x * sin(p) + y * cos(p)
+        let eps = (23.43928 - 0.0130042 * T) * rad
+        return SIMD3(xd, cos(eps) * yd - sin(eps) * z, sin(eps) * yd + cos(eps) * z)
+    }
+
+    /// Earth → planet in AU, ECI axes.
+    static func geocentric(_ planet: Planet, jd: Double) -> SIMD3<Double> {
+        heliocentric(planet, jd: jd) - heliocentric(nil, jd: jd)
+    }
+}
+
+/// A two-body orbit in scene units, advanced from the TLE's mean elements to a reference time with
+/// J2 secular drift of node and perigee. Position `t` seconds after the reference is
+/// `p * (cos E - e) + q * sin E`, with E from Kepler's equation for M = m0 + n·t.
+/// The GPU swarm evaluates exactly this per vertex; `position(at:)` is its CPU twin (HUD + tests).
+///
+/// ponytail: mean elements + J2 secular rates instead of full SGP4 per object — within tens of km of
+/// SGP4 for fresh TLEs, which is sub-pixel at this scale. SGP4Propagator is still here if a readout
+/// ever needs mission-grade accuracy.
+struct KeplerOrbit {
+    let p: SIMD3<Double>     // a · (unit vector to perigee), scene units
+    let q: SIMD3<Double>     // b · (unit vector 90° ahead in the orbit plane), scene units
+    let e: Double
+    let m0: Double           // mean anomaly at the reference time, radians in [0, 2π)
+    let n: Double            // mean motion, rad/s
+    let semiMajorAxisKm: Double
+    let inclination: Double  // radians
+
+    init?(_ s: SatelliteManager.Satellite, referenceJD jd: Double) {
+        let n = s.meanMotion * 2 * .pi / 86400
+        let e = s.eccentricity
+        guard n > 0, e < 1 else { return nil }
+        let a = pow(Astro.mu / (n * n), 1.0 / 3.0)
+        guard a * (1 - e) > Astro.earthRadiusKm else { return nil }   // perigee underground: decayed/bad TLE
+
+        let dt = (jd - s.epoch) * 86400
+        let i = s.inclination
+        let k = 1.5 * Astro.j2 * pow(Astro.earthRadiusKm / (a * (1 - e * e)), 2) * n
+        let raan = s.raan - k * cos(i) * dt
+        let argp = s.argumentOfPerigee + k * (2 - 2.5 * sin(i) * sin(i)) * dt
+        let m = (s.meanAnomaly + n * dt).truncatingRemainder(dividingBy: 2 * .pi)
+
+        let (cO, sO, cw, sw, ci, si) = (cos(raan), sin(raan), cos(argp), sin(argp), cos(i), sin(i))
+        let pHat = SIMD3(cO * cw - sO * sw * ci, sO * cw + cO * sw * ci, sw * si)
+        let qHat = SIMD3(-cO * sw - sO * cw * ci, -sO * sw + cO * cw * ci, cw * si)
+        let aScene = a * Astro.sceneUnitsPerKm
+        p = Astro.scene(pHat) * aScene
+        q = Astro.scene(qHat) * (aScene * sqrt(1 - e * e))
+        self.e = e
+        m0 = m < 0 ? m + 2 * .pi : m
+        self.n = n
+        semiMajorAxisKm = a
+        inclination = i
+    }
+
+    func eccentricAnomaly(at t: Double) -> Double {
+        let m = (m0 + n * t).truncatingRemainder(dividingBy: 2 * .pi)
+        var E = m + e * sin(m) * (1 + e * cos(m))
+        for _ in 0..<5 { E -= (E - e * sin(E) - m) / (1 - e * cos(E)) }
+        return E
+    }
+
+    func position(at t: Double) -> SIMD3<Double> {
+        let E = eccentricAnomaly(at: t)
+        return p * (cos(E) - e) + q * sin(E)
+    }
+
+    /// Altitude (km) and speed (km/s, vis-viva) at `t`.
+    func telemetry(at t: Double) -> (altitudeKm: Double, speedKmS: Double) {
+        let r = semiMajorAxisKm * (1 - e * cos(eccentricAnomaly(at: t)))
+        return (r - Astro.earthRadiusKm, sqrt(Astro.mu * (2 / r - 1 / semiMajorAxisKm)))
     }
 }

@@ -8,7 +8,7 @@ import AppKit
 ///   • top-right     telemetry dashboard (total + ACTIVE/DEBRIS/DECAY) — `StatsPanel`
 ///   • bottom-left   contextual focus (NAME / ALT / VEL / INCL)
 ///   • bottom-right  classification legend (live counts per class)
-///   • center        focus brackets; a slow scanline + footer coord strip overlay
+///   • background    faint grid, a slow scanline + footer coord strip overlay
 class HUDOverlay: SKScene {
 
     // MARK: - UI Components
@@ -29,9 +29,6 @@ class HUDOverlay: SKScene {
     private var trackingDot: SKShapeNode!
     private var osFooter: SKLabelNode!
     private var footerStrip: SKLabelNode!
-
-    // Center focus brackets
-    private var focusReticle: SKNode!
 
     // Settings
     var infoDensity: InfoDensity = .moderate {
@@ -81,7 +78,6 @@ class HUDOverlay: SKScene {
 
         setupBackground()
         setupMissionCluster()
-        setupFocusReticle()
 
         // Top-right telemetry dashboard
         statsPanel = StatsPanel()
@@ -103,9 +99,9 @@ class HUDOverlay: SKScene {
         factOverlay = FactOverlay()
         addChild(factOverlay)
 
-        // Footer coordinate strip
-        footerStrip = SKLabelNode.hudLabel("COORD_REF: GRS80   |   VECTOR_SYNC: ENABLED   |   SENSOR_FEED: OPTICAL_PRIMARY",
-                                           size: 8, color: MissionControlTheme.textMuted.withAlphaComponent(0.5),
+        // Footer: exactly what is (and isn't) on screen — rewritten from the census each tick.
+        footerStrip = SKLabelNode.hudLabel("LOADING CATALOG…",
+                                           size: 9, color: MissionControlTheme.textMuted.withAlphaComponent(0.8),
                                            hAlign: .center, vAlign: .bottom)
         addChild(footerStrip)
 
@@ -196,39 +192,6 @@ class HUDOverlay: SKScene {
                                         size: 8, color: MissionControlTheme.primarySoft.withAlphaComponent(0.4))
     }
 
-    private func setupFocusReticle() {
-        focusReticle = SKNode()
-        focusReticle.alpha = 0.18
-        focusReticle.zPosition = -50
-        addChild(focusReticle)
-
-        let box: CGFloat = 230
-        let corner: CGFloat = 16
-        let outline = SKShapeNode(rect: CGRect(x: -box/2, y: -box/2, width: box, height: box))
-        outline.strokeColor = MissionControlTheme.primarySoft.withAlphaComponent(0.25)
-        outline.lineWidth = 0.5
-        focusReticle.addChild(outline)
-
-        // Corner ticks
-        let pts: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
-            (-box/2, box/2, corner, -corner), (box/2, box/2, -corner, -corner),
-            (-box/2, -box/2, corner, corner), (box/2, -box/2, -corner, corner)
-        ]
-        for (x, y, dx, dy) in pts {
-            let p = CGMutablePath()
-            p.move(to: CGPoint(x: x + dx, y: y)); p.addLine(to: CGPoint(x: x, y: y)); p.addLine(to: CGPoint(x: x, y: y + dy))
-            let tick = SKShapeNode(path: p)
-            tick.strokeColor = MissionControlTheme.primarySoftColor
-            tick.lineWidth = 1.5
-            focusReticle.addChild(tick)
-        }
-
-        let label = SKLabelNode.hudLabel("AZIMUTH_LOCK_ENABLED", size: 8,
-                                         color: MissionControlTheme.primarySoftColor, hAlign: .center, vAlign: .bottom)
-        label.position = CGPoint(x: 0, y: box/2 + 6)
-        focusReticle.addChild(label)
-    }
-
     // MARK: - Layout
 
     private func layoutComponents() {
@@ -248,7 +211,6 @@ class HUDOverlay: SKScene {
         factOverlay.position = CGPoint(x: size.width / 2 - 160, y: 96)
         footerStrip.position = CGPoint(x: size.width / 2, y: 6)
 
-        focusReticle.position = CGPoint(x: size.width / 2, y: size.height / 2)
 
         // Ambient ticker sits just above the footer coord strip, left-anchored from center.
         ambientTicker.position = CGPoint(x: size.width / 2 - 150, y: 22)
@@ -298,11 +260,26 @@ class HUDOverlay: SKScene {
 
     private var tickCounter = 0
 
+    /// The honest one-liner: what the dots are, where they come from, and what's missing.
+    /// 1.2 M = ESA's estimate of 1–10 cm debris (Space Environment Report 2025) — too small to track.
+    static func trackingStatement(_ c: SatelliteManager.OrbitalCensus) -> String {
+        let f = NumberFormatter(); f.numberStyle = .decimal
+        func n(_ v: Int) -> String { f.string(from: NSNumber(value: v)) ?? "\(v)" }
+        var parts = ["SHOWING \(n(c.total)) CATALOGUED OBJECTS (CELESTRAK)",
+                     "\(n(c.total - c.approximate)) ON THEIR PUBLISHED ORBITS"]
+        if c.approximate > 0 {
+            parts.append("\(n(c.approximate)) PLACED FROM THE CATALOG: REAL ALTITUDE + TILT, ESTIMATED POSITION")
+        }
+        parts.append("NOT SHOWN: ~1.2M FRAGMENTS 1–10 CM, TOO SMALL TO TRACK (ESA)")
+        return parts.joined(separator: "   ·   ")
+    }
+
     private func updateDisplay() {
         clockLabel.text = utcFormatter.string(from: Date())
         if let census = census {
             statsPanel.update(census: census)
             legendPanel.update(census: census)
+            footerStrip.text = Self.trackingStatement(census)
         }
         focusPanel.update(name: currentFocusName,
                           altitude: currentAltitude,
@@ -324,19 +301,19 @@ class HUDOverlay: SKScene {
             statsPanel.alpha = 1; focusPanel.alpha = 1; legendPanel.alpha = 0.0
             missionPanel.alpha = 1; osFooter?.alpha = 0
             infoCard.alpha = 0; factOverlay.alpha = 0
-            gridOverlay.alpha = 0; scanline.alpha = 0; focusReticle.alpha = 0; footerStrip.alpha = 0
+            gridOverlay.alpha = 0; scanline.alpha = 0; footerStrip.alpha = 0
             ambientTicker?.alpha = 0
         case .moderate:
             statsPanel.alpha = 1; focusPanel.alpha = 1; legendPanel.alpha = 1
             missionPanel.alpha = 1; osFooter?.alpha = 1
-            infoCard.alpha = 1; factOverlay.alpha = 0
-            gridOverlay.alpha = 1; scanline.alpha = 1; focusReticle.alpha = 0.18; footerStrip.alpha = 1
+            factOverlay.alpha = 0
+            gridOverlay.alpha = 1; scanline.alpha = 1; footerStrip.alpha = 1
             ambientTicker?.alpha = 1
         case .educational:
             statsPanel.alpha = 1; focusPanel.alpha = 1; legendPanel.alpha = 1
             missionPanel.alpha = 1; osFooter?.alpha = 1
-            infoCard.alpha = 1; factOverlay.alpha = 1
-            gridOverlay.alpha = 1; scanline.alpha = 1; focusReticle.alpha = 0.18; footerStrip.alpha = 1
+            factOverlay.alpha = 1
+            gridOverlay.alpha = 1; scanline.alpha = 1; footerStrip.alpha = 1
             ambientTicker?.alpha = 1
             factOverlay.startAutoShow()
         }
@@ -733,12 +710,16 @@ final class AmbientTicker: SKNode {
         rotateIndex += 1
         let useStat = (rotateIndex % 2 == 0)
         if useStat, let c = census {
-            let stats = [
+            var stats = [
                 "STARLINK · \(format(c.starlink)) tracked",
-                "DEBRIS · \(format(c.debris)) objects in orbit",
+                "DEBRIS · \(format(c.debris)) dead satellites, rocket bodies and fragments",
                 "ACTIVE · \(format(c.activeTotal)) functioning craft",
-                "TRACKED · \(format(c.total)) total objects"
+                "TRACKED · \(format(c.total)) total objects",
+                "UNTRACKED · ~1.2 million fragments of 1–10 cm, too small to follow (ESA estimate)"
             ]
+            if c.approximate > 0 {
+                stats.append("APPROX · \(format(c.approximate)) have no published orbit: drawn at their real altitude and tilt")
+            }
             setText(stats[(rotateIndex / 2) % stats.count], color: MissionControlTheme.primaryCyan)
         } else {
             setText(EducationalFacts.randomFact().text, color: MissionControlTheme.textSec)

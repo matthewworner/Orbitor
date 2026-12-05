@@ -15,7 +15,6 @@ final class FeatureFlagsAndTLETests: XCTestCase {
         XCTAssertEqual(FeatureFlags.maxSatelliteCount, 50, "Safe preset max satellites should be 50")
         XCTAssertTrue(FeatureFlags.enableStarfield, "Starfield should be enabled")
         XCTAssertTrue(FeatureFlags.enableToySats, "Toy sats should be enabled")
-        XCTAssertTrue(FeatureFlags.enableSwarm, "Swarm should be enabled")
     }
     
     func testFeatureFlagsPersistence() {

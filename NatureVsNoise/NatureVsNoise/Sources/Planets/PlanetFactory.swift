@@ -1,96 +1,11 @@
 import SceneKit
+import ImageIO
 
-/// Factory for creating planet nodes with textures
-class PlanetFactory {
-    
-    /// Planet data with relative sizes (Earth = 1.0)
-    struct PlanetData {
-        let name: String
-        let radius: Float
-        let distance: Float      // From sun (AU scaled)
-        let rotationPeriod: Double // Seconds for one rotation
-        let axialTilt: Float     // Degrees
-        let texturePrefix: String
-        let hasRings: Bool
-        let roughness: Float // PBR Roughness (0.0 - 1.0)
-        let metalness: Float // PBR Metalness (0.0 - 1.0)
-        
-        static let sun = PlanetData(
-            name: "Sun", radius: 10.0, distance: 0,
-            rotationPeriod: 120, axialTilt: 7.25,
-            texturePrefix: "sun_8k", hasRings: false,
-            roughness: 1.0, metalness: 0.0
-        )
-        
-        static let mercury = PlanetData(
-            name: "Mercury", radius: 0.38, distance: 15,
-            rotationPeriod: 58.6, axialTilt: 0.03,
-            texturePrefix: "mercury_8k", hasRings: false,
-            roughness: 0.9, metalness: 0.1
-        )
-        
-        static let venus = PlanetData(
-            name: "Venus", radius: 0.95, distance: 20,
-            rotationPeriod: -243, axialTilt: 177.4, // Retrograde
-            texturePrefix: "venus_8k", hasRings: false,
-            roughness: 0.8, metalness: 0.0 // Clouds are matte
-        )
-        
-        static let earth = PlanetData(
-            name: "Earth", radius: 1.0, distance: 30,
-            rotationPeriod: 60, axialTilt: 23.5,
-            texturePrefix: "earth_8k_day", hasRings: false,
-            roughness: 0.5, metalness: 0.0 // Mixed (ocean shiny, land matte)
-        )
-        
-        static let mars = PlanetData(
-            name: "Mars", radius: 0.53, distance: 40,
-            rotationPeriod: 24.6, axialTilt: 25.2,
-            texturePrefix: "mars_8k", hasRings: false,
-            roughness: 0.9, metalness: 0.2 // Rusty dust
-        )
-        
-        static let jupiter = PlanetData(
-            name: "Jupiter", radius: 5.0, distance: 80,
-            rotationPeriod: 9.9, axialTilt: 3.1,
-            texturePrefix: "jupiter_8k", hasRings: false,
-            roughness: 0.4, metalness: 0.0 // Gas giant sheen
-        )
-        
-        static let saturn = PlanetData(
-            name: "Saturn", radius: 4.5, distance: 120,
-            rotationPeriod: 10.7, axialTilt: 26.7,
-            texturePrefix: "saturn_8k", hasRings: true,
-            roughness: 0.4, metalness: 0.0
-        )
-        
-        static let uranus = PlanetData(
-            name: "Uranus", radius: 2.0, distance: 160,
-            rotationPeriod: -17.2, axialTilt: 97.8, // Extreme tilt
-            texturePrefix: "uranus_8k", hasRings: false,
-            roughness: 0.3, metalness: 0.0 // Ice giant
-        )
-        
-        static let neptune = PlanetData(
-            name: "Neptune", radius: 1.9, distance: 200,
-            rotationPeriod: 16.1, axialTilt: 28.3,
-            texturePrefix: "neptune_8k", hasRings: false,
-            roughness: 0.3, metalness: 0.0
-        )
-        
-        static let allPlanets: [PlanetData] = [
-            .mercury, .venus, .earth, .mars, .jupiter, .saturn, .uranus, .neptune
-        ]
-    }
-    
-    // MARK: - Texture Quality
+/// Texture-quality helper shared by Earth and the planets.
+enum PlanetFactory {
 
-    /// Apply mipmapping + anisotropic filtering to every texture slot on a material.
-    ///
-    /// Without this, the 8K planet maps shimmer when rotating and turn muddy at grazing
-    /// angles (the texture is minified without mip chains and sampled isotropically). Linear
-    /// mip filtering + 16x anisotropy is the single biggest quality win for the planets and
-    /// costs almost nothing on Apple Silicon.
+    /// Mipmapping + anisotropic filtering on every texture slot. Without it the 8K maps shimmer
+    /// while rotating and turn muddy at grazing angles near the limb.
     static func applyHighQualityFiltering(to material: SCNMaterial) {
         let slots: [SCNMaterialProperty] = [
             material.diffuse, material.normal, material.roughness, material.metalness,
@@ -105,138 +20,168 @@ class PlanetFactory {
             slot.wrapT = .repeat
         }
     }
+}
 
-    // MARK: - Planet Creation
+/// The other seven planets, where they really are in Earth's sky.
+///
+/// Bearings come from `Astro.geocentric` (JPL mean elements), so each planet sits on its true line
+/// of sight — strung along the ecliptic, Venus and Mercury never far from the Sun — and each is lit
+/// from its own true Sun direction, so phases are right (a crescent Venus is a crescent). Poles use
+/// the IAU orientations, so Saturn's rings open and close as they really do. Distance and size are
+/// a display scale — at true scale every planet would be sub-pixel: distance ∝ AU^0.42, radii
+/// picked to read on screen.
+final class Planets {
+    struct Body {
+        let planet: Astro.Planet
+        let framingRadius: Double     // display radius including rings, for the camera
+        let hours: Double             // sidereal rotation; negative = retrograde
+        let node: SCNNode
+        let spin: SCNNode
+        let materials: [SCNMaterial]
+    }
 
-    /// Creates a planet node with texture and rotation
-    static func createPlanet(_ data: PlanetData) -> SCNNode {
-        
-        let geometry = SCNSphere(radius: CGFloat(data.radius * 2))
-        geometry.segmentCount = 128 // High tessellation so close-up planet silhouettes stay round
-        
-        let material = SCNMaterial()
-        material.lightingModel = .physicallyBased
-        material.diffuse.contents = defaultColor(for: data.name)
-        material.roughness.contents = NSNumber(value: data.roughness)
-        material.metalness.contents = NSNumber(value: data.metalness)
-        
-        // Try to load texture
-        if let texture = loadTexture(named: data.texturePrefix) {
-            material.diffuse.contents = texture
-            
-            // Emissive for sun
-            if data.name == "Sun" {
-                material.emission.contents = texture
-                material.emission.intensity = 0.3 // ponytail: was 2.0→0.6→0.3
-                material.lightingModel = .constant // Sun emits light, doesn't receive
+    let node = SCNNode()
+    private(set) var bodies: [Body] = []
+
+    /// In featuring order: texture, display radius, rotation (h), IAU north pole RA/Dec (°), rings.
+    private static let specs: [(Astro.Planet, String, Double, Double, Double, Double, Bool)] = [
+        (.jupiter, "jupiter_8k", 9.0, 9.925, 268.06, 64.50, false),
+        (.saturn, "saturn_8k", 7.6, 10.656, 40.59, 83.54, true),
+        (.mars, "mars_8k", 2.6, 24.62, 317.68, 52.89, false),
+        (.venus, "venus_8k", 3.2, -5832.5, 272.76, 67.16, false),
+        (.uranus, "uranus_8k", 4.6, -17.24, 257.31, -15.18, false),
+        (.neptune, "neptune_8k", 4.4, 16.11, 299.36, 43.46, false),
+        (.mercury, "mercury_8k", 1.6, 1407.6, 281.01, 61.41, false),
+    ]
+
+    init(bundle: Bundle) {
+        node.name = "Planets"
+        let rad = Double.pi / 180
+        for (planet, texture, radius, hours, ra, dec, hasRings) in Self.specs {
+            let material = Self.material(Self.image(texture, bundle: bundle), shader: Self.sphereShader)
+            let sphere = SCNSphere(radius: radius)
+            sphere.segmentCount = 96
+            sphere.materials = [material]
+            let spin = SCNNode(geometry: sphere)
+
+            let pole = Astro.scene(SIMD3(cos(dec * rad) * cos(ra * rad), cos(dec * rad) * sin(ra * rad), sin(dec * rad)))
+            let tilt = SCNNode()
+            tilt.simdOrientation = simd_quatf(from: SIMD3(0, 1, 0), to: SIMD3<Float>(pole))
+            tilt.addChildNode(spin)
+
+            var materials = [material]
+            var framing = radius
+            if hasRings {
+                let rings = Self.rings(inner: radius * 1.24, outer: radius * 2.27,
+                                       image: Self.image("saturn_rings_16k", bundle: bundle))
+                tilt.addChildNode(rings)
+                materials += rings.geometry?.materials ?? []
+                framing = radius * 2.27
             }
-        }
-        
-        // Load Normal Map if available
-        if let normalMap = loadTexture(named: "\(data.texturePrefix)_normal") {
-            material.normal.contents = normalMap
-            material.normal.intensity = 1.0
-        }
-        
-        geometry.materials = [material]
-        
 
-        // Special material properties for specific planets
-        if data.name == "Earth" {
-            // Try to load night texture for emission (city lights)
-            if let nightTexture = loadTexture(named: "earth_8k_night") {
-                material.emission.contents = nightTexture
-                material.emission.intensity = 0.5
-            }
-            
-            // Specular/Roughness map for ocean reflections
-            // Use specular map as roughness (inverted) or just specific map
-            if let specularMap = loadTexture(named: "earth_8k_specular") {
-                material.roughness.contents = specularMap
-                // Invert specularity for roughness: where spec is white (shiny), roughness should be black (smooth)
-                // SceneKit might need a custom shader modifier for perfect control, but this is a good start.
-                // Alternatively, simpler hack:
-                material.specular.contents = specularMap
-                material.lightingModel = .phong // Fallback to Phong if we want explicit specular control without roughness map
-                // But let's stick to PBR:
-                 material.lightingModel = .physicallyBased
-                 // For PBR, roughness map text is usually: Black = Smooth, White = Rough.
-                 // Ocean specular maps are White = Water, Black = Land.
-                 // So we need to invert it.
-                 // If we don't have an inverted map, we can stick to Phong for Earth OR just rely on the scalar.
-            } else {
-                 material.roughness.contents = 0.8 // Land defaults
-            }
+            let body = SCNNode()
+            body.name = "\(planet)".capitalized
+            body.addChildNode(tilt)
+            node.addChildNode(body)
+            bodies.append(Body(planet: planet, framingRadius: framing, hours: hours, node: body, spin: spin,
+                               materials: materials))
         }
-        
-        // Mipmaps + anisotropic filtering on all texture slots (applied after every map is set).
-        applyHighQualityFiltering(to: material)
+    }
 
+    /// Place, light and spin every planet for simulated date `jd`.
+    func update(jd: Double) {
+        let earth = Astro.heliocentric(nil, jd: jd)
+        let days = jd - 2451545.0
+        for b in bodies {
+            let helio = Astro.heliocentric(b.planet, jd: jd)
+            b.node.simdPosition = SIMD3<Float>(Self.displayPosition(helio - earth))
+            let toSun = SIMD3<Float>(Astro.scene(simd_normalize(-helio)))
+            let sunDir = SCNVector3(toSun.x, toSun.y, toSun.z)
+            for m in b.materials { m.setValue(sunDir, forKey: "sunDir") }
+            let turns = (days * 24 / b.hours).truncatingRemainder(dividingBy: 1)
+            b.spin.simdEulerAngles = SIMD3(0, Float(turns * 2 * .pi), 0)
+        }
+    }
+
+    /// Geocentric AU → scene units: true bearing, compressed distance (Venus at its closest ≈ 63,
+    /// Jupiter ≈ 220, Neptune ≈ 460; the Sun is drawn at 900).
+    static func displayPosition(_ geocentricAU: SIMD3<Double>) -> SIMD3<Double> {
+        let d = simd_length(geocentricAU)
+        return Astro.scene(geocentricAU / d) * 110 * pow(d, 0.42)
+    }
+
+    /// The planet for camera loop `n`: cycles the ones far enough from the Sun to frame without glare.
+    func featured(loop n: Int, sun: SIMD3<Double>) -> Body? {
+        let clear = bodies.filter { simd_dot(simd_normalize(SIMD3<Double>($0.node.simdPosition)), sun) < cos(25 * Double.pi / 180) }
+        let pool = clear.isEmpty ? bodies : clear
+        return pool.isEmpty ? nil : pool[((n % pool.count) + pool.count) % pool.count]
+    }
+
+    // MARK: - Materials
+
+    /// Lit by the planet's own Sun direction, not the scene light (which points from Earth's Sun).
+    private static let sphereShader = """
+    #pragma arguments
+    float3 sunDir;
+    #pragma body
+    float3 L = normalize((scn_frame.viewTransform * float4(sunDir, 0.0)).xyz);
+    float ndl = dot(_surface.normal, L);
+    _surface.diffuse.rgb *= smoothstep(-0.05, 0.15, ndl) * (0.45 + 0.55 * saturate(ndl));
+    """
+
+    /// Rings scatter light from either face; dim when the Sun is edge-on to them.
+    private static let ringShader = """
+    #pragma arguments
+    float3 sunDir;
+    #pragma body
+    float3 L = normalize((scn_frame.viewTransform * float4(sunDir, 0.0)).xyz);
+    _surface.diffuse.rgb *= 0.12 + 0.88 * sqrt(abs(dot(_surface.normal, L)));
+    """
+
+    private static func material(_ image: CGImage?, shader: String) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = image ?? NSColor(white: 0.6, alpha: 1)
+        m.shaderModifiers = [.surface: shader]
+        m.setValue(SCNVector3(1, 0, 0), forKey: "sunDir")
+        PlanetFactory.applyHighQualityFiltering(to: m)
+        return m
+    }
+
+    /// Flat annulus; the ring texture is a radial strip, u = inner → outer edge.
+    private static func rings(inner: Double, outer: Double, image: CGImage?) -> SCNNode {
+        let n = 192
+        var vertices: [SCNVector3] = [], normals: [SCNVector3] = [], uvs: [CGPoint] = [], indices: [UInt16] = []
+        for k in 0...n {
+            let a = Double(k) / Double(n) * 2 * .pi
+            vertices += [SCNVector3(inner * cos(a), 0, inner * sin(a)), SCNVector3(outer * cos(a), 0, outer * sin(a))]
+            normals += [SCNVector3(0, 1, 0), SCNVector3(0, 1, 0)]
+            uvs += [CGPoint(x: 0, y: 0.5), CGPoint(x: 1, y: 0.5)]
+        }
+        for k in 0..<n {
+            let i = UInt16(2 * k)
+            indices += [i, i + 1, i + 2, i + 1, i + 3, i + 2]
+        }
+        let geometry = SCNGeometry(sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals),
+                                             SCNGeometrySource(textureCoordinates: uvs)],
+                                   elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
+        let m = material(image, shader: ringShader)
+        m.isDoubleSided = true
+        m.diffuse.wrapS = .clamp
+        geometry.materials = [m]
         let node = SCNNode(geometry: geometry)
-        node.name = data.name
-        node.position = SCNVector3(x: CGFloat(data.distance), y: 0, z: 0)
-        
-        // Apply axial tilt
-        node.eulerAngles.z = CGFloat(data.axialTilt) * .pi / 180.0
-        
-        // Add rotation
-        let direction: CGFloat = data.rotationPeriod < 0 ? -1 : 1
-        let period = abs(data.rotationPeriod)
-        let rotation = SCNAction.rotateBy(x: 0, y: direction * .pi * 2, z: 0, duration: period)
-        node.runAction(SCNAction.repeatForever(rotation))
-        
-        // Add rings for Saturn
-        if data.hasRings {
-            addRings(to: node, innerRadius: CGFloat(data.radius * 2.2), outerRadius: CGFloat(data.radius * 4.0))
-        }
-        
+        node.name = "Rings"
         return node
     }
-    
-    // MARK: - Rings
-    
-    private static func addRings(to node: SCNNode, innerRadius: CGFloat, outerRadius: CGFloat) {
-        // Create ring geometry using a tube (cylinder with inner radius)
-        let ringGeometry = SCNTube(innerRadius: innerRadius, outerRadius: outerRadius, height: 0.1)
-        
-        let ringMaterial = SCNMaterial()
-        ringMaterial.diffuse.contents = ImageLoader.color(white: 0.8, alpha: 0.7)
-        ringMaterial.isDoubleSided = true
-        ringMaterial.lightingModel = .physicallyBased
-        
-        if let ringTexture = loadTexture(named: "saturn_rings_16k") {
-            ringMaterial.diffuse.contents = ringTexture
-            ringMaterial.transparent.contents = ringTexture
-            ringMaterial.transparencyMode = .dualLayer
-        }
-        
-        applyHighQualityFiltering(to: ringMaterial)
-        ringGeometry.materials = [ringMaterial, ringMaterial, ringMaterial]
 
-        let ringNode = SCNNode(geometry: ringGeometry)
-        ringNode.name = "\(node.name ?? "Planet")_Rings"
-        ringNode.eulerAngles.x = .pi / 2 // Rotate to horizontal
-        node.addChildNode(ringNode)
-    }
-    
-    // MARK: - Helpers
-    
-    private static func defaultColor(for planet: String) -> CrossPlatformColor {
-        switch planet {
-        case "Sun": return ImageLoader.orange
-        case "Mercury": return ImageLoader.gray
-        case "Venus": return ImageLoader.color(red: 0.9, green: 0.8, blue: 0.6, alpha: 1)
-        case "Earth": return ImageLoader.blue
-        case "Mars": return ImageLoader.color(red: 0.8, green: 0.3, blue: 0.2, alpha: 1)
-        case "Jupiter": return ImageLoader.color(red: 0.8, green: 0.7, blue: 0.6, alpha: 1)
-        case "Saturn": return ImageLoader.color(red: 0.9, green: 0.8, blue: 0.6, alpha: 1)
-        case "Uranus": return ImageLoader.color(red: 0.6, green: 0.8, blue: 0.9, alpha: 1)
-        case "Neptune": return ImageLoader.color(red: 0.3, green: 0.5, blue: 0.9, alpha: 1)
-        default: return ImageLoader.white
-        }
-    }
-    
-    private static func loadTexture(named name: String) -> CrossPlatformImage? {
-        return ImageLoader.loadImage(named: name)
+    /// Planets are at most a few hundred pixels across: a 2K decode is plenty and keeps seven maps
+    /// at ~60 MB of GPU memory instead of ~1.2 GB for the 8K originals.
+    private static func image(_ name: String, bundle: Bundle) -> CGImage? {
+        guard let url = bundle.url(forResource: name, withExtension: "jpg") ?? bundle.url(forResource: name, withExtension: "png"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2048,
+        ] as CFDictionary)
     }
 }

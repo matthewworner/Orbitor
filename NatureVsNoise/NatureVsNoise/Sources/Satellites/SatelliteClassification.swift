@@ -24,38 +24,10 @@ enum SatelliteClass: Equatable {
         }
     }
     
-    /// Priority for rendering (higher = more important)
-    var renderPriority: Int {
-        switch self {
-        case .iss:
-            return 100
-        case .notable:
-            return 80
-        case .starlink:
-            return 50
-        case .activeSatellite:
-            return 30
-        case .debris:
-            return 10
-        }
-    }
-    
-    /// Whether this class should use 3D model rendering in SceneKit
-    var useSceneKitModel: Bool {
-        switch self {
-        case .iss, .notable:
-            return true
-        case .starlink, .activeSatellite, .debris:
-            return false  // Use Metal swarm for these
-        }
-    }
 }
 
 /// Known notable satellite name patterns for classification
 enum NotableSatellitePatterns {
-    /// ISS name patterns
-    static let issNames = ["ISS", "ZARYA"]
-    
     /// Starlink name pattern
     static let starlinkPrefix = "STARLINK"
     
@@ -73,10 +45,11 @@ enum NotableSatellitePatterns {
         (["TESS"], .notable("TESS Telescope"))
     ]
     
-    /// Check if name matches ISS
+    /// ISS modules are catalogued as "ISS (ZARYA)", "ISS (NAUKA)"… A bare substring match also caught
+    /// SWISSCUBE, AISSAT and OUTPOST MISSION.
     static func isISS(name: String) -> Bool {
         let upper = name.uppercased()
-        return issNames.contains { upper.contains($0) }
+        return upper.hasPrefix("ISS (") || upper.contains("ZARYA")
     }
     
     /// Check if name matches Starlink
@@ -124,50 +97,6 @@ struct SatelliteClassifier {
         // Default to active satellite
         return .activeSatellite
     }
-    
-    /// Calculate satellite age from epoch
-    static func calculateAge(epoch: Double) -> Double {
-        let epochDate = julianToDate(julianDay: epoch)
-        let now = Date()
-        let age = now.timeIntervalSince(epochDate)
-        return age / (365.25 * 24 * 3600)  // Years
-    }
-    
-    /// Determine visual LOD based on camera distance
-    static func lodForDistance(_ distance: Float) -> SatelliteLOD {
-        if distance < 5 {
-            return .full
-        } else if distance < 15 {
-            return .simplified
-        } else {
-            return .point
-        }
-    }
-    
-    // MARK: - Private Helpers
-    
-    private static func julianToDate(julianDay: Double) -> Date {
-        let unixEpochJulian = 2440587.5
-        let secondsPerDay = 86400.0
-        let timeInterval = (julianDay - unixEpochJulian) * secondsPerDay
-        return Date(timeIntervalSince1970: timeInterval)
-    }
+
 }
 
-/// Level of Detail for satellite rendering
-enum SatelliteLOD {
-    case full       // Full 3D model with all details
-    case simplified // Low-poly model or simplified geometry
-    case point      // Metal point sprite (swarm)
-    
-    var maxPolygonCount: Int {
-        switch self {
-        case .full:
-            return 1000
-        case .simplified:
-            return 100
-        case .point:
-            return 0
-        }
-    }
-}

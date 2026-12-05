@@ -1,545 +1,207 @@
 import SceneKit
 
-/// Efficient satellite renderer using optimized SceneKit techniques and data-driven visual classification
-class SatelliteRenderer {
+/// The whole tracked catalog as one GPU point cloud.
+///
+/// Every vertex carries a two-body orbit (`KeplerOrbit`); a Metal geometry shader modifier solves
+/// Kepler's equation per vertex each frame, so ~18k objects move smoothly at display rate while the
+/// CPU only sets two uniforms. Each object is two vertices — its position now and `trailSeconds` of
+/// simulated time ago — drawn as a dot plus a fading streak, so the swarm visibly flows (and faster
+/// orbits draw longer streaks). Geometry is rebuilt when the catalog changes (hourly fetch), never
+/// per tick — per-tick geometry churn is what leaked 23 GB in June.
+///
+/// Shader modifiers here are Metal syntax on purpose: GLSL modifiers compile to the magenta error
+/// shader on this SDK (docs/VISUAL_OVERHAUL.md).
+final class SatelliteRenderer {
 
-    // MARK: - Properties
+    let node = SCNNode()
+    /// Simulated JD the orbits were advanced to; the shader's `simTime` counts seconds from here.
+    private(set) var referenceJD: Double = 0
+    private(set) var renderedCount = 0
+    /// ISS (ZARYA) orbit, for the HUD readout and the highlighted path.
+    private(set) var iss: KeplerOrbit?
 
-    private weak var scene: SCNScene?
-    private var satelliteContainer: SCNNode?
-    private var trailContainer: SCNNode?
-    private var satelliteNodes: [SCNNode] = []
-    private var trailNodes: [SCNNode] = []
+    private var materials: [SCNMaterial] = []
 
-    // ponytail: was 50, a leftover from when Metal owned the full swarm and SceneKit only did
-    // close-up hero satellites. Metal's disabled (deprecated currentRenderCommandEncoder), so
-    // SceneKit now owns the whole swarm — match QualityLevel's own documented "SceneKit safe
-    // limit" (NatureVsNoiseView.swift) instead of a stale hero-only number. Callers already pass
-    // at most qualityLevel.maxSatellites; this is just the renderer's own ceiling.
-    private let maxSatellites = 500 // ponytail: "SceneKit acceptable" tier
-    private var currentSatelliteCount = 0
+    /// Simulated seconds of motion each streak covers (LEO: ~380 km; GEO: ~150 km). 150 s read as a
+    /// wire mesh over the globe, not motion.
+    static let trailSeconds = 50.0
 
-    // Templates for different satellite types
-    private var activeSatelliteTemplate: SCNNode?
-    private var heroModels: [String: SCNNode] = [:]
-    
-    // Trail system
-    private var trailPositions: [[SIMD3<Float>]] = []  // History for each satellite
-    private let trailHistoryLength = 10
-
-    // Shared Materials (Lazy loaded for performance)
-
-
-    // MARK: - Quality Settings
-    
-    enum Quality {
-        case low, medium, high
-    }
-    
-    private var qualityLevel: Quality = .high
-    
-    func setQualityLevel(_ level: Quality) {
-        qualityLevel = level
+    /// Per class: colour (the HUD legend's own), point size in scene units, screen-space radius clamp
+    /// in points (SceneKit takes pixels — scaled by the display's backing scale at build), HDR boost
+    /// (>1 lets bloom pick the object up), and streak brightness relative to the dot.
+    private struct Style { let size: CGFloat; let minRadius: CGFloat; let maxRadius: CGFloat; let boost: CGFloat; let streak: CGFloat }
+    private static func style(_ c: SatelliteClass) -> Style {
+        switch c {
+        case .debris:          return Style(size: 0.010, minRadius: 0.6, maxRadius: 2.0, boost: 1.0, streak: 0.3)
+        case .starlink:        return Style(size: 0.012, minRadius: 0.65, maxRadius: 2.5, boost: 1.1, streak: 0.35)
+        case .activeSatellite: return Style(size: 0.014, minRadius: 0.75, maxRadius: 3.0, boost: 1.3, streak: 0.4)
+        case .notable:         return Style(size: 0.030, minRadius: 1.5, maxRadius: 4.5, boost: 2.2, streak: 0.5)
+        case .iss:             return Style(size: 0.050, minRadius: 2.6, maxRadius: 6.5, boost: 4.0, streak: 0.7)
+        }
     }
 
-    // MARK: - Initialization
-
-    init(scene: SCNScene) {
-        self.scene = scene
-        setupContainers()
-        setupTemplates()
-        loadHeroModels()
+    init() {
+        node.name = "Satellites"
     }
 
-    private func setupContainers() {
-        satelliteContainer = SCNNode()
-        satelliteContainer?.name = "Satellites"
-        scene?.rootNode.addChildNode(satelliteContainer!)
-        
-        trailContainer = SCNNode()
-        trailContainer?.name = "Trails"
-        scene?.rootNode.addChildNode(trailContainer!)
-    }
-    
-    private func setupTemplates() {
-        activeSatelliteTemplate = generateActiveSatelliteTemplate()
-    }
-    
-    private func loadHeroModels() {
-        // Load NASA 3D models for notable satellites
-        // Using .glb format (glTF binary) which SceneKit supports
-        let heroAssets: [(filename: String, names: [String])] = [
-            ("hubble", ["HST", "HUBBLE", "1990-037B"]),
-            ("tess", ["TESS", "TESS SATELLITE"]),
-            ("tdrs", ["TDRS", "TRACKING DATA RELAY"]),
-            ("juno", ["JUNO"])
+    // MARK: - Build
+
+    func rebuild(_ satellites: [SatelliteManager.Satellite],
+                 classify: (SatelliteManager.Satellite) -> SatelliteClass,
+                 referenceJD jd: Double,
+                 pixelScale: CGFloat) {
+        referenceJD = jd
+        iss = nil
+
+        var normals: [SIMD3<Float>] = [], tangents: [SIMD4<Float>] = [], uvs: [SIMD2<Float>] = []
+        var lags: [SIMD4<Float>] = []                                        // colour.x: 0 = now, 1 = tail
+        var groups: [Int: (cls: SatelliteClass, heads: [UInt32], streaks: [UInt32])] = [:]   // by draw order
+        var maxReach: Double = 30
+
+        for sat in satellites {
+            guard let orbit = KeplerOrbit(sat, referenceJD: jd) else { continue }
+            let cls = classify(sat)
+            if sat.name.uppercased().contains("ZARYA") { iss = orbit }
+            let head = UInt32(normals.count)
+            for lag: Float in [0, 1] {
+                normals.append(SIMD3<Float>(orbit.p))
+                tangents.append(SIMD4<Float>(SIMD3<Float>(orbit.q), Float(orbit.e)))
+                uvs.append(SIMD2<Float>(Float(orbit.m0), Float(orbit.n)))
+                lags.append(SIMD4(lag, 0, 0, 1))
+            }
+            let order = Self.drawOrder(cls)
+            groups[order, default: (cls, [], [])].heads.append(head)
+            groups[order]!.streaks += [head, head + 1]
+            maxReach = max(maxReach, simd_length(orbit.p) * (1 + orbit.e) + simd_length(orbit.q))
+        }
+        renderedCount = normals.count / 2
+        guard renderedCount > 0 else { node.geometry = nil; return }
+
+        // Positions only feed SceneKit's bounds; the shader overwrites them. The colour source carries
+        // each vertex's lag in; the shader writes sunlit/shadowed brightness out.
+        let positions = normals.map { SCNVector3($0.x, $0.y, $0.z) }
+        let sources = [
+            SCNGeometrySource(vertices: positions),
+            Self.source(normals, .normal, components: 3),
+            Self.source(tangents, .tangent, components: 4),
+            Self.source(uvs, .texcoord, components: 2),
+            Self.source(lags, .color, components: 4),
         ]
-        
-        for asset in heroAssets {
-            if let model = loadModel(named: asset.filename) {
-                // Register under all alternate names
-                for name in asset.names {
-                    heroModels[name] = model
-                }
-            }
-        }
-        
-        // ISS placeholder - create from procedural geometry if no model file
-        if heroModels["ISS"] == nil {
-            heroModels["ISS (ZARYA)"] = createISSPlaceholder()
-        }
-        
-        // CubeSat placeholder
-        heroModels["CUBESAT"] = createCubeSatPlaceholder()
-    }
-    
-    private func loadModel(named name: String) -> SCNNode? {
-        let bundle = Bundle(for: type(of: self))
-        
-        // Try .glb first (glTF binary)
-        if let url = bundle.url(forResource: name, withExtension: "glb", subdirectory: "Models") {
-            if let scene = try? SCNScene(url: url) {
-                let node = scene.rootNode.clone()
-                // Scale down for satellite rendering
-                node.scale = SCNVector3(0.02, 0.02, 0.02)
-                enhanceMaterials(node: node)
-                return node
-            }
-        }
-        
-        // Try .usdz
-        if let url = bundle.url(forResource: name, withExtension: "usdz", subdirectory: "Models") {
-            if let scene = try? SCNScene(url: url) {
-                return scene.rootNode.clone()
-            }
-        }
-        
-        // Try .scn
-        if let url = bundle.url(forResource: name, withExtension: "scn", subdirectory: "Models") {
-            if let scene = try? SCNScene(url: url) {
-                return scene.rootNode.clone()
-            }
-        }
-        
-        
-        return nil
-    }
-    
-    /// Enhance loaded materials for realistic SceneKit PBR
-    private func enhanceMaterials(node: SCNNode) {
-        if let geometry = node.geometry {
-            for material in geometry.materials {
-                // Ensure physical lighting
-                if material.lightingModel != .physicallyBased {
-                    material.lightingModel = .physicallyBased
-                }
-                
-                // Boost metalness to ensure it reflects the HDRI environment
-                // Only if it doesn't already have a strong map
-                if let metalness = material.metalness.contents as? NSNumber, metalness.floatValue < 0.1 {
-                    material.metalness.contents = 0.8
-                } else if material.metalness.contents == nil {
-                    material.metalness.contents = 0.9
-                }
-            }
-        }
-        
-        for child in node.childNodes {
-            enhanceMaterials(node: child)
-        }
-    }
-    
-    private func createISSPlaceholder() -> SCNNode {
-        // Simplified ISS model - large structure with solar arrays
-        let node = SCNNode()
-        node.scale = SCNVector3(0.05, 0.05, 0.05)
-        
-        // Main truss
-        let truss = SCNBox(width: 4.0, height: 0.2, length: 0.2, chamferRadius: 0.02)
-        truss.materials = [MaterialFactory.whiteCached]
-        let trussNode = SCNNode(geometry: truss)
-        node.addChildNode(trussNode)
-        
-        // Habitat modules
-        let module = SCNCylinder(radius: 0.3, height: 1.0)
-        module.materials = [MaterialFactory.whiteCached]
-        let moduleNode = SCNNode(geometry: module)
-        moduleNode.eulerAngles.z = .pi / 2
-        moduleNode.position = SCNVector3(0, 0.4, 0)
-        node.addChildNode(moduleNode)
-        
-        // Solar arrays (4 pairs)
-        for i in 0..<4 {
-            let x = CGFloat(i - 1) * 1.2 - 0.3
-            for sign in [-1.0, 1.0] {
-                let panel = SCNBox(width: 0.8, height: 0.02, length: 2.0, chamferRadius: 0.01)
-                panel.materials = [MaterialFactory.solarPanelCached]
-                let panelNode = SCNNode(geometry: panel)
-                panelNode.position = SCNVector3(x, CGFloat(sign) * 1.2, 0)
-                node.addChildNode(panelNode)
-            }
-        }
-        
-        return node
-    }
-    
-    private func createCubeSatPlaceholder() -> SCNNode {
-        // Standard 1U CubeSat (10cm x 10cm x 10cm)
-        let node = SCNNode()
-        node.scale = SCNVector3(0.15, 0.15, 0.15)
-        
-        let body = SCNBox(width: 1.0, height: 1.0, length: 1.0, chamferRadius: 0.05)
-        body.materials = [MaterialFactory.metalCached]
-        let bodyNode = SCNNode(geometry: body)
-        node.addChildNode(bodyNode)
-        
-        // Small solar panel
-        let panel = SCNBox(width: 1.2, height: 0.02, length: 0.8, chamferRadius: 0.01)
-        panel.materials = [MaterialFactory.solarPanelCached]
-        let panelNode = SCNNode(geometry: panel)
-        panelNode.position = SCNVector3(0, 0.6, 0)
-        node.addChildNode(panelNode)
-        
-        return node
-    }
 
-    // MARK: - Satellite Management
-
-    func updateSatellites(positions: [SIMD3<Float>],
-                          colors: [SIMD4<Float>],
-                          velocities: [SIMD3<Float>],
-                          names: [String],
-                          classifications: [SatelliteClass],
-                          ages: [Double],
-                          earthOffset: SIMD3<Float>) {
-
-        guard positions.count == colors.count else { return }
-
-        currentSatelliteCount = min(positions.count, maxSatellites)
-        
-        // Clamp arrays to same count once
-        let validClassifications: [SatelliteClass]
-        let validAges: [Double]
-        
-        if classifications.count >= currentSatelliteCount {
-            validClassifications = classifications
-        } else {
-            validClassifications = classifications + Array(repeating: .activeSatellite, count: currentSatelliteCount - classifications.count)
-        }
-        
-        if ages.count >= currentSatelliteCount {
-            validAges = ages
-        } else {
-            validAges = ages + Array(repeating: 5.0, count: currentSatelliteCount - ages.count)
-        }
-        
-        // Initialize trail history if needed
-        while trailPositions.count < currentSatelliteCount {
-            trailPositions.append([])
+        var elements: [SCNGeometryElement] = []
+        materials = []
+        for order in groups.keys.sorted() {
+            let (cls, heads, streaks) = groups[order]!
+            let style = Self.style(cls)
+            elements.append(SCNGeometryElement(indices: streaks, primitiveType: .line))
+            materials.append(Self.material(color: cls.hudColor, boost: style.boost * style.streak))
+            let dots = SCNGeometryElement(indices: heads, primitiveType: .point)
+            dots.pointSize = style.size
+            dots.minimumPointScreenSpaceRadius = style.minRadius * pixelScale
+            dots.maximumPointScreenSpaceRadius = style.maxRadius * pixelScale
+            elements.append(dots)
+            materials.append(Self.material(color: cls.hudColor, boost: style.boost))
         }
 
-        ensureNodeCapacity(currentSatelliteCount)
-
-        for i in 0..<currentSatelliteCount {
-            let node = satelliteNodes[i]
-            let position = positions[i]
-            let classification = validClassifications[i]
-            let age = validAges[i]
-
-            // Apply Earth offset
-            node.position = SCNVector3(
-                x: CGFloat(position.x + earthOffset.x),
-                y: CGFloat(position.y + earthOffset.y),
-                z: CGFloat(position.z + earthOffset.z)
-            )
-
-            node.isHidden = false
-
-            // heroModels was loaded but never consulted — ISS/Hubble/TESS/TDRS always rendered as
-            // the generic gold "active" template. Swap in the real model when the TLE name matches.
-            let heroKey = i < names.count ? names[i] : ""
-            if let heroTemplate = heroModels[heroKey] {
-                applyHeroModel(to: node, template: heroTemplate, key: heroKey)
-            } else {
-                revertToActiveTemplateIfNeeded(node)
-                // Apply age-based material degradation
-                applyMaterialAging(to: node, age: age, classification: classification)
-            }
-
-            // Update trail history
-            updateTrailHistory(for: i, position: position, earthOffset: earthOffset)
-        }
-
-        // Hide unused nodes
-        for i in currentSatelliteCount..<satelliteNodes.count {
-            satelliteNodes[i].isHidden = true
-            if i < trailNodes.count {
-                trailNodes[i].isHidden = true
-            }
-        }
-    }
-    
-    // Legacy API for compatibility
-    func updateSatellites(positions: [SIMD3<Float>],
-                          colors: [SIMD4<Float>],
-                          velocities: [SIMD3<Float>],
-                          names: [String],
-                          earthOffset: SIMD3<Float>) {
-        // Provide default classifications
-        let defaultClassifications = positions.map { _ in SatelliteClass.activeSatellite }
-        let defaultAges = positions.map { _ in 5.0 }
-        
-        updateSatellites(
-            positions: positions,
-            colors: colors,
-            velocities: velocities,
-            names: names,
-            classifications: defaultClassifications,
-            ages: defaultAges,
-            earthOffset: earthOffset
-        )
-    }
-
-    private func ensureNodeCapacity(_ capacity: Int) {
-        while satelliteNodes.count < capacity {
-            // Create node with default template
-            let node = activeSatelliteTemplate?.clone() ?? SCNNode()
-            node.isHidden = true
-            
-            // Random variation
-            let randomScale = CGFloat.random(in: 0.9...1.1)
-            node.scale = SCNVector3(
-                node.scale.x * randomScale,
-                node.scale.y * randomScale,
-                node.scale.z * randomScale
-            )
-            
-            node.eulerAngles = SCNVector3(
-                CGFloat.random(in: 0...(.pi * 2)),
-                CGFloat.random(in: 0...(.pi * 2)),
-                CGFloat.random(in: 0...(.pi * 2))
-            )
-            
-            satelliteContainer?.addChildNode(node)
-            satelliteNodes.append(node)
-            
-            // Create corresponding trail node
-            let trailNode = createTrailNode()
-            trailContainer?.addChildNode(trailNode)
-            trailNodes.append(trailNode)
-        }
-    }
-    
-    // MARK: - Motion Trails
-    
-    func addMotionTrails(positions: [SIMD3<Float>], velocities: [SIMD3<Float>], earthOffset: SIMD3<Float>) {
-        // Implemented via updateTrailHistory - called during updateSatellites
-    }
-    
-    private func updateTrailHistory(for index: Int, position: SIMD3<Float>, earthOffset: SIMD3<Float>) {
-        guard index < trailPositions.count else { return }
-        
-        let offsetPosition = SIMD3<Float>(
-            position.x + earthOffset.x,
-            position.y + earthOffset.y,
-            position.z + earthOffset.z
-        )
-        
-        // Add current position
-        trailPositions[index].append(offsetPosition)
-        
-        // Keep only recent history
-        if trailPositions[index].count > trailHistoryLength {
-            trailPositions[index].removeFirst()
-        }
-        
-        // Update trail geometry
-        if index < trailNodes.count {
-            updateTrailNode(trailNodes[index], positions: trailPositions[index])
-        }
-    }
-    
-    private func createTrailNode() -> SCNNode {
-        let node = SCNNode()
-        node.name = "Trail"
-        return node
-    }
-    
-    private func updateTrailNode(_ node: SCNNode, positions: [SIMD3<Float>]) {
-        // ponytail: original rebuilt SCNGeometry + SCNMaterial every tick — that was the 23GB
-        // leak class. Lazy fix: throttle geometry rebuilds to ~2 Hz (trail motion looks smooth at
-        // that cadence) and share one static material across all trails.
-        let now = CACurrentMediaTime()
-        guard now - lastTrailRebuild >= trailRebuildInterval else { return }
-        lastTrailRebuild = now
-
-        // Clear old geometry by replacing with empty
-        node.geometry = nil
-
-        guard positions.count >= 2 else { return }
-
-        // Create line geometry with fading colors
-        var vertices: [SCNVector3] = []
-
-        for pos in positions {
-            vertices.append(SCNVector3(pos.x, pos.y, pos.z))
-        }
-
-        let source = SCNGeometrySource(vertices: vertices)
-
-        var indices: [Int32] = []
-        for i in 0..<(vertices.count - 1) {
-            indices.append(Int32(i))
-            indices.append(Int32(i + 1))
-        }
-
-        let element = SCNGeometryElement(indices: indices, primitiveType: .line)
-        let geometry = SCNGeometry(sources: [source], elements: [element])
-        geometry.materials = [SatelliteRenderer.trailMaterial]
+        let geometry = SCNGeometry(sources: sources, elements: elements)
+        geometry.materials = materials
+        let r = Float(min(maxReach, 400))
+        geometry.boundingBox = (SCNVector3(-r, -r, -r), SCNVector3(r, r, r))
         node.geometry = geometry
-    }
-
-    /// Shared trail material — created once, reused across every trail node.
-    /// `updateTrailNode` used to allocate a new SCNMaterial per tick per visible satellite
-    /// (~50 × updateHz per second). Hoisted here so all trails share one instance.
-    private static let trailMaterial: SCNMaterial = {
-        let material = SCNMaterial()
-        material.diffuse.contents = NSColor(white: 1.0, alpha: 0.5)
-        material.emission.contents = NSColor.white
-        material.emission.intensity = 0.3
-        material.lightingModel = .constant
-        material.transparencyMode = .default
-        return material
-    }()
-
-    /// Minimum interval between full trail geometry rebuilds. The trail position list still
-    /// grows every tick; only the SCNGeometry reconstruction is throttled.
-    private let trailRebuildInterval: CFTimeInterval = 0.5
-    private var lastTrailRebuild: CFTimeInterval = 0
-
-    // MARK: - Hero Model Swap
-
-    /// Node pooling means the same SCNNode gets reused across ticks; only touch children when the
-    /// hero identity actually changes, matching the trail/geometry churn throttling elsewhere.
-    private func applyHeroModel(to node: SCNNode, template: SCNNode, key: String) {
-        let marker = "hero:\(key)"
-        guard node.name != marker else { return }
         node.childNodes.forEach { $0.removeFromParentNode() }
-        node.scale = template.scale
-        for child in template.childNodes {
-            node.addChildNode(child.clone())
-        }
-        node.name = marker
+        if let iss { node.addChildNode(Self.orbitPath(iss, color: SatelliteClass.iss.hudColor)) }
     }
 
-    private func revertToActiveTemplateIfNeeded(_ node: SCNNode) {
-        guard node.name?.hasPrefix("hero:") == true, let template = activeSatelliteTemplate else { return }
-        node.childNodes.forEach { $0.removeFromParentNode() }
-        node.scale = template.scale
-        for child in template.childNodes {
-            node.addChildNode(child.clone())
-        }
-        node.name = nil
-    }
-
-    // MARK: - Material Effects
-    
-    private func applyMaterialAging(to node: SCNNode, age: Double, classification: SatelliteClass) {
-        // Calculate roughness and emission based on age
-        let roughness: CGFloat
-        let emissionIntensity: CGFloat
-        
-        if age < 5 {
-            // New satellite: bright, smooth
-            roughness = 0.2
-            emissionIntensity = 0.6
-        } else if age < 15 {
-            // Moderate age
-            roughness = 0.5
-            emissionIntensity = 0.3
-        } else {
-            // Old satellite: weathered
-            roughness = 0.8
-            emissionIntensity = 0.1
-        }
-        
-        // ponytail: recolor by classification.hudColor — the same single source of truth the
-        // HUD legend reads from — instead of leaving every pooled node on its gold "active"
-        // template color regardless of actual class.
-        let classColor = classification.hudColor
-
-        // Apply to all materials in the node
-        node.enumerateChildNodes { child, _ in
-            if let geometry = child.geometry {
-                for material in geometry.materials {
-                    // Glow-sprite billboards carry their color in `emission` (diffuse stays clear,
-                    // shape/falloff comes from `transparent`'s alpha channel) — same idiom as the
-                    // Sun corona / Earth atmosphere shells elsewhere in this codebase. Roughness/aging
-                    // is meaningless for a constant-lit sprite.
-                    if material.name == "GlowSprite" {
-                        material.emission.contents = classColor
-                        continue
-                    }
-
-                    // Only apply flat roughness if it's NOT a complex texture map
-                    // Otherwise we destroy the detailed PBR textures from the GLB
-                    if !(material.roughness.contents is NSImage) && !(material.roughness.contents is NSString) {
-                        material.roughness.contents = roughness
-                    }
-
-                    if material.emission.intensity > 0.05 { // Don't add emission to everything, only stuff that glows
-                        material.emission.intensity = emissionIntensity
-                    }
-
-                    material.diffuse.contents = classColor
-                }
-            }
+    /// Debris first, ISS last, so the brightest objects draw on top.
+    private static func drawOrder(_ c: SatelliteClass) -> Int {
+        switch c {
+        case .debris: return 0
+        case .starlink: return 1
+        case .activeSatellite: return 2
+        case .notable: return 3
+        case .iss: return 4
         }
     }
-    
-    // MARK: - Template Generation
 
-    /// Camera-facing glow sprite: a soft radial-alpha texture on a billboarded SCNPlane, additively
-    /// blended. Replaces the old blocky box/wing/dish geometry — reads as a glowing point up close
-    /// instead of a toy satellite, and benefits from bloom automatically since it's a normal SceneKit
-    /// draw. diffuse stays clear; the texture's alpha (via `transparent` + `.aOne`) shapes the dot and
-    /// `emission` (see applyMaterialAging) carries the classification color — same additive-glow-shell
-    /// idiom as the Sun corona / Earth atmosphere in NatureVsNoiseView.
-    private func generateActiveSatelliteTemplate() -> SCNNode {
-        let node = SCNNode()
+    // MARK: - Per frame
 
-        let plane = SCNPlane(width: 0.12, height: 0.12)
-        let material = SCNMaterial()
-        material.name = "GlowSprite"
-        material.lightingModel = .constant
-        material.diffuse.contents = NSColor.clear
-        material.transparencyMode = .aOne
-        material.transparent.contents = SatelliteRenderer.glowSpriteTexture
-        material.emission.contents = NSColor.white
-        material.blendMode = .add
-        material.writesToDepthBuffer = false
-        plane.materials = [material]
-
-        let spriteNode = SCNNode(geometry: plane)
-        spriteNode.constraints = [SCNBillboardConstraint()]
-        node.addChildNode(spriteNode)
-
-        return node
+    /// `simJD` is the simulated date; `sun` the unit vector to the Sun in scene space.
+    func update(simJD: Double, sun: SIMD3<Float>) {
+        let t = NSNumber(value: Float((simJD - referenceJD) * 86400))
+        let s = SCNVector3(sun.x, sun.y, sun.z)
+        for m in materials {
+            m.setValue(t, forKey: "simTime")
+            m.setValue(s, forKey: "sunDir")
+        }
     }
 
-    /// Soft white radial gradient (color in RGB is irrelevant here — only its alpha channel is read,
-    /// via `transparent` + `.aOne` — to shape the dot). Generated once and shared by every satellite
-    /// instance; classification color is applied per-instance to `emission` instead.
-    private static let glowSpriteTexture: NSImage = {
-        let size = NSSize(width: 64, height: 64)
-        let image = NSImage(size: size)
-        image.lockFocus()
-        let center = NSPoint(x: size.width / 2, y: size.height / 2)
-        NSGradient(colors: [
-            NSColor(white: 1.0, alpha: 1.0),
-            NSColor(white: 1.0, alpha: 0.0)
-        ])?.draw(fromCenter: center, radius: 0, toCenter: center, radius: size.width / 2, options: [])
-        image.unlockFocus()
-        return image
-    }()
+    /// Seconds of simulated time since `referenceJD` (for CPU-side readouts that must match the dots).
+    func simSeconds(at simJD: Double) -> Double { (simJD - referenceJD) * 86400 }
+
+    // MARK: - Materials
+
+    private static let orbitShader = """
+    #pragma arguments
+    float simTime;
+    float3 sunDir;
+    #pragma body
+    float3 P = _geometry.normal;
+    float4 Qe = _geometry.tangent;
+    float e = Qe.w;
+    float lag = _geometry.color.x;
+    float t = simTime - lag * \(trailSeconds);
+    float M = fmod(_geometry.texcoords[0].x + _geometry.texcoords[0].y * t, 6.2831853);
+    float E = M + e * sin(M) * (1.0 + e * cos(M));
+    for (int k = 0; k < 5; k++) { E = E - (E - e * sin(E) - M) / (1.0 - e * cos(E)); }
+    float3 p = P * (cos(E) - e) + Qe.xyz * sin(E);
+    _geometry.position = float4(p, 1.0);
+    // Satellites shine by reflected sunlight: dim the ones inside Earth's shadow cylinder.
+    float d = dot(p, sunDir);
+    float rPerp = length(p - d * sunDir);
+    float lit = d > 0.0 ? 1.0 : smoothstep(1.97, 2.08, rPerp);
+    _geometry.color = float4(float3(mix(0.22, 1.0, lit) * (1.0 - lag)), 1.0);   // streaks fade to the tail
+    """
+
+    private static func material(color: NSColor, boost: CGFloat) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = color
+        m.diffuse.intensity = boost
+        m.blendMode = .add
+        m.writesToDepthBuffer = false
+        m.shaderModifiers = [.geometry: orbitShader]
+        m.setValue(NSNumber(value: 0), forKey: "simTime")
+        m.setValue(SCNVector3(1, 0, 0), forKey: "sunDir")
+        return m
+    }
+
+    /// Faint ring along the ISS orbit so the eye can follow the one object everyone knows.
+    private static func orbitPath(_ orbit: KeplerOrbit, color: NSColor) -> SCNNode {
+        let steps = 256
+        let points = (0..<steps).map { k -> SCNVector3 in
+            let E = Double(k) / Double(steps) * 2 * .pi
+            let v = orbit.p * (cos(E) - orbit.e) + orbit.q * sin(E)
+            return SCNVector3(v.x, v.y, v.z)
+        }
+        let indices = (0..<steps).flatMap { [UInt16($0), UInt16(($0 + 1) % steps)] }
+        let geometry = SCNGeometry(sources: [SCNGeometrySource(vertices: points)],
+                                   elements: [SCNGeometryElement(indices: indices, primitiveType: .line)])
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = color.withAlphaComponent(0.22)
+        m.blendMode = .add
+        m.writesToDepthBuffer = false
+        geometry.materials = [m]
+        let path = SCNNode(geometry: geometry)
+        path.name = "ISS_Orbit"
+        return path
+    }
+
+    private static func source<T>(_ values: [T], _ semantic: SCNGeometrySource.Semantic, components: Int) -> SCNGeometrySource {
+        let stride = MemoryLayout<T>.stride
+        let data = values.withUnsafeBufferPointer { Data(buffer: $0) }
+        return SCNGeometrySource(data: data, semantic: semantic, vectorCount: values.count,
+                                 usesFloatComponents: true, componentsPerVector: components,
+                                 bytesPerComponent: MemoryLayout<Float>.size, dataOffset: 0, dataStride: stride)
+    }
 }

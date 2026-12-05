@@ -48,12 +48,14 @@
 		E01111112B5A00000000A002 /* ambient_solar_wind.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = E01111112B5A00000000A001 /* ambient_solar_wind.mp3 */; };
 		E01111112B5A00000000B002 /* planet_saturn.wav in Resources */ = {isa = PBXBuildFile; fileRef = E01111112B5A00000000B001 /* planet_saturn.wav */; };
 		E01111112B5A000000000F1 /* active_satellites.tle in Resources */ = {isa = PBXBuildFile; fileRef = E01111112B5A000000000F0 /* active_satellites.tle */; };
+		E01111112B5A000000000F3 /* tle_snapshot.json in Resources */ = {isa = PBXBuildFile; fileRef = E01111112B5A000000000F2 /* tle_snapshot.json */; };
 		F0E1A0000000000000000B01 /* JetBrainsMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F0E1A0000000000000000R01 /* JetBrainsMono-Regular.ttf */; };
 		F0E1B0000000000000000B02 /* JetBrainsMono-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F0E1B0000000000000000R02 /* JetBrainsMono-Bold.ttf */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		E01111112B5A000000000F0 /* active_satellites.tle */ = {isa = PBXFileReference; lastKnownFileType = text; path = active_satellites.tle; sourceTree = "<group>"; };
+		E01111112B5A000000000F2 /* tle_snapshot.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = tle_snapshot.json; sourceTree = "<group>"; };
 		F0E1A0000000000000000R01 /* JetBrainsMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMono-Regular.ttf"; sourceTree = "<group>"; };
 		F0E1B0000000000000000R02 /* JetBrainsMono-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMono-Bold.ttf"; sourceTree = "<group>"; };
 		150CE02F2F07C7D6003B3D7F /* earth_8k_clouds.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = earth_8k_clouds.png; sourceTree = "<group>"; };
@@ -115,6 +117,7 @@
 			isa = PBXGroup;
 			children = (
 				E01111112B5A000000000F0 /* active_satellites.tle */,
+				E01111112B5A000000000F2 /* tle_snapshot.json */,
 				F0E1A0000000000000000R01 /* JetBrainsMono-Regular.ttf */,
 				F0E1B0000000000000000R02 /* JetBrainsMono-Bold.ttf */,
 				150CE02F2F07C7D6003B3D7F /* earth_8k_clouds.png */,
@@ -336,6 +339,7 @@
 				E01111112B5A00000000A002 /* ambient_solar_wind.mp3 in Resources */,
 				E01111112B5A00000000B002 /* planet_saturn.wav in Resources */,
 			E01111112B5A000000000F1 /* active_satellites.tle in Resources */,
+			E01111112B5A000000000F3 /* tle_snapshot.json in Resources */,
 				F0E1A0000000000000000B01 /* JetBrainsMono-Regular.ttf in Resources */,
 				F0E1B0000000000000000B02 /* JetBrainsMono-Bold.ttf in Resources */,
 		);

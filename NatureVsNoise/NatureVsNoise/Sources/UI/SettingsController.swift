@@ -15,17 +15,10 @@ class SettingsController: NSObject {
     private var bundleId: String { Bundle.main.bundleIdentifier ?? "com.naturevsnoise.screensaver" }
     
     // Settings Keys
+    // Only settings the saver actually reads. (Render Quality, Satellite Count, Educational Facts and
+    // Hero Satellites were saved here but never read; the GPU swarm draws the whole catalog anyway.)
     struct Keys {
-        static let showSatellites = "showSatellites"
-        static let satelliteDensity = "satelliteDensity" // 0.0 to 1.0
-        static let qualityLevel = "qualityLevel" // 0=Low, 1=Med, 2=High, 3=Ultra
-        static let showHUD = "showHUD"
         static let infoDensity = "infoDensity" // 0=Minimal, 1=Moderate, 2=Educational
-        static let showOrbitalZones = "showOrbitalZones"
-        static let showCountryColors = "showCountryColors"
-        static let discoveryMode = "discoveryMode"
-        static let educationalFacts = "educationalFacts"
-        static let factFrequency = "factFrequency" // 0=Low, 1=Medium, 2=High
     }
     
     var defaults: ScreenSaverDefaults? {
@@ -41,25 +34,19 @@ class SettingsController: NSObject {
     
     private func registerDefaults() {
         guard let defaults = defaults else { return }
-        defaults.register(defaults: [
-            Keys.showSatellites: true,
-            Keys.satelliteDensity: 1.0,
-            Keys.qualityLevel: 3, // High default
-            Keys.showHUD: true,
-            Keys.infoDensity: 1, // Moderate default
-            Keys.showOrbitalZones: true,
-            Keys.showCountryColors: true,
-            Keys.discoveryMode: true,
-            Keys.educationalFacts: true,
-            Keys.factFrequency: 1 // Medium
-        ])
+        defaults.register(defaults: [Keys.infoDensity: 1])  // Moderate
+    }
+
+    /// HUD density chosen in the sheet, read by the running saver.
+    var infoDensity: InfoDensity {
+        InfoDensity(rawValue: defaults?.integer(forKey: Keys.infoDensity) ?? 1) ?? .moderate
     }
     
     // MARK: - UI Construction
     
     func makeConfigureSheet() -> NSWindow {
         let width: CGFloat = 460
-        let height: CGFloat = 600
+        let height: CGFloat = 440
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable],
@@ -94,29 +81,6 @@ class SettingsController: NSObject {
         subtitleLabel.textColor = .secondaryLabelColor
         addRow(subtitleLabel, height: 18, gap: 18)
 
-        // === PERFORMANCE ===
-        addSectionHeader("PERFORMANCE")
-        let qLabel = createLabel(text: "Render Quality", fontSize: 11, bold: false)
-        qLabel.textColor = .secondaryLabelColor
-        addRow(qLabel, height: 16, gap: 6)
-
-        let qualitySeg = NSSegmentedControl(labels: ["Safe", "Medium", "High", "Ultra"],
-                                            trackingMode: .selectOne, target: self,
-                                            action: #selector(changeQuality(_:)))
-        qualitySeg.selectedSegment = defaults?.integer(forKey: Keys.qualityLevel) ?? 2
-        addRow(qualitySeg, height: 26, gap: 14)
-
-        let densLabel = createLabel(text: "Satellite Count", fontSize: 11, bold: false)
-        densLabel.textColor = .secondaryLabelColor
-        addRow(densLabel, height: 16, gap: 4)
-        let densitySlider = NSSlider(value: defaults?.double(forKey: Keys.satelliteDensity) ?? 1.0,
-                                     minValue: 0.0, maxValue: 1.0,
-                                     target: self, action: #selector(changeDensity(_:)))
-        addRow(densitySlider, height: 22, gap: 4)
-        let recLabel = createLabel(text: "Recommended: High for Apple Silicon", fontSize: 10, bold: false)
-        recLabel.textColor = .tertiaryLabelColor
-        addRow(recLabel, height: 14, gap: 18)
-
         // === VISUALS ===
         addSectionHeader("VISUALS")
         func addToggle(_ title: String, _ state: Bool, _ action: Selector) {
@@ -124,10 +88,9 @@ class SettingsController: NSObject {
             cb.target = self; cb.action = action
             addRow(cb, height: 22, gap: 6)
         }
-        addToggle("Motion Trails", FeatureFlags.showTrails, #selector(toggleTrails(_:)))
+        // The `showTrails` key predates the GPU swarm; it now toggles the ISS orbit ring.
+        addToggle("ISS Orbit Path", FeatureFlags.showTrails, #selector(toggleTrails(_:)))
         addToggle("Starfield", FeatureFlags.enableStarfield, #selector(toggleStarfield(_:)))
-        addToggle("Hero Satellites (3D models)", FeatureFlags.enableToySats, #selector(toggleToySats(_:)))
-        addToggle("Educational Facts", defaults?.bool(forKey: Keys.educationalFacts) ?? true, #selector(toggleFacts(_:)))
 
         let hudLabel = createLabel(text: "HUD Density", fontSize: 11, bold: false)
         hudLabel.textColor = .secondaryLabelColor
@@ -173,10 +136,6 @@ class SettingsController: NSObject {
         FeatureFlags.enableStarfield = (sender.state == .on)
     }
     
-    @objc private func toggleToySats(_ sender: NSButton) {
-        FeatureFlags.enableToySats = (sender.state == .on)
-    }
-    
     @objc private func toggleTrails(_ sender: NSButton) {
         FeatureFlags.showTrails = (sender.state == .on)
     }
@@ -185,25 +144,6 @@ class SettingsController: NSObject {
         FeatureFlags.enableAudio = (sender.state == .on)
     }
     
-    @objc private func resetToSafe(_ sender: NSButton) {
-        FeatureFlags.resetToSafePreset()
-        // Reload the sheet to reflect changes
-        if let window = sender.window {
-            window.sheetParent?.endSheet(window)
-        }
-    }
-    
-    @objc private func changeQuality(_ sender: NSSegmentedControl) {
-        // Save quality level preference (0-3 maps to QualityLevel.low-.ultra)
-        defaults?.set(sender.selectedSegment, forKey: Keys.qualityLevel)
-        defaults?.synchronize()
-    }
-
-    @objc private func changeDensity(_ sender: NSSlider) {
-        defaults?.set(sender.doubleValue, forKey: Keys.satelliteDensity)
-        defaults?.synchronize()
-    }
-
     @objc private func applyPreset(_ sender: NSSegmentedControl) {
         switch sender.selectedSegment {
         case 0: // Safe
@@ -213,7 +153,6 @@ class SettingsController: NSObject {
         default: // Balanced
             FeatureFlags.showTrails = true
             FeatureFlags.enableStarfield = true
-            FeatureFlags.enableToySats = true
             FeatureFlags.enableAudio = false
         }
         // Reload the sheet so toggles reflect the applied preset.
@@ -227,11 +166,6 @@ class SettingsController: NSObject {
         defaults?.synchronize()
     }
     
-    @objc private func toggleFacts(_ sender: NSButton) {
-        defaults?.set(sender.state == .on, forKey: Keys.educationalFacts)
-        defaults?.synchronize()
-    }
-    
     @objc private func closeSheet(_ sender: NSButton) {
         sender.window?.sheetParent?.endSheet(sender.window!)
     }
@@ -242,14 +176,6 @@ class SettingsController: NSObject {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
     }
 
-    private func bool(for key: String) -> Bool {
-        return defaults?.bool(forKey: key) ?? true
-    }
-    
-    private func integer(for key: String) -> Int {
-        return defaults?.integer(forKey: key) ?? 2
-    }
-    
     private func createLabel(text: String, fontSize: CGFloat, bold: Bool) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = bold ? .boldSystemFont(ofSize: fontSize) : .systemFont(ofSize: fontSize)

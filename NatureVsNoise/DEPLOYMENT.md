@@ -109,7 +109,8 @@ sudo xattr -rd com.apple.quarantine NatureVsNoise.saver
 
 ### "Launch Constraint Violation" Error
 
-This occurs when the screensaver is ad-hoc signed on macOS 10.15+.
+This occurs when the screensaver is ad-hoc signed on macOS 10.15+. Any real team signature
+(Apple Development or Developer ID) avoids it for local use.
 
 **Solution:**
 - Re-sign with Developer ID (see Option 1 above)
@@ -150,7 +151,24 @@ NatureVsNoise.saver/
 │   └── _CodeSignature/       # Code signing (notarization)
 ```
 
-## Current signing status (2026-06-06)
+## Current signing status (2026-12-05)
+
+The Developer ID Application cert from June is **not on this Mac** (`security find-identity -v -p
+codesigning` lists only Apple Development and iPhone Distribution). An **Apple Development**
+signature is enough to run the saver locally on macOS 26: `legacyScreenSaver` loads it with no
+launch-constraint error (only ad-hoc signatures are rejected). Build + install:
+
+```bash
+xcodebuild -project NatureVsNoise.xcodeproj -target NatureVsNoise -configuration Release build \
+  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Development: Matthew Worner (TR6PAEE7JW)" \
+  DEVELOPMENT_TEAM=PMJJD98L5C ENABLE_HARDENED_RUNTIME=YES OTHER_CODE_SIGN_FLAGS="--timestamp"
+ditto build/Release/NatureVsNoise.saver ~/Library/Screen\ Savers/NatureVsNoise.saver
+```
+
+Apple Development builds can't be notarized; distributing still needs a Developer ID Application
+cert (create one in Xcode → Settings → Accounts → Manage Certificates, or developer.apple.com).
+
+## Signing status (2026-06-06)
 
 A **Developer ID Application: M P Worner (PMJJD98L5C)** certificate now exists on this Mac. The
 `.saver` has been signed (hardened runtime + secure timestamp) and installed to

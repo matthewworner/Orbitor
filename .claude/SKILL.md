@@ -36,8 +36,9 @@ Unless told otherwise, **"the screensaver" = `NatureVsNoise/`.**
 | **Status** | Code complete, Release build green, runtime-verified on this Mac (see STATUS.md) |
 
 ### Rendering architecture (hybrid)
-- **SceneKit** — Sun, 8 planets (8K NASA textures), hero satellites, NASA 3D models (Hubble, TESS, TDRS, Juno).
-- **Metal** — the satellite swarm, drawn as instanced points via a SceneKit render-pass delegate.
+- **SceneKit** — Earth (8K day/night/clouds, Metal-syntax surface + atmosphere shader modifiers), the Sun.
+- **Satellite swarm** — the whole catalog as one SceneKit point geometry; a Metal-syntax geometry
+  shader modifier solves Kepler per vertex (`SatelliteRenderer`). Planets came back 2026-12-05 at their real bearings (`Planets` in `PlanetFactory.swift`); hero models stay retired.
 - **SpriteKit** — the "Astra" mission-control HUD overlay (glass panels, JetBrains Mono, telemetry).
 
 ### Satellite data — get the numbers right
@@ -56,7 +57,7 @@ Unless told otherwise, **"the screensaver" = `NatureVsNoise/`.**
 |:---|:---|:---|
 | Entry point | `NatureVsNoiseView.swift` | Main `ScreenSaverView`; wires scene, swarm, HUD, camera |
 | Settings | `FeatureFlags.swift` | User toggles / quality / counts (UserDefaults-backed) |
-| Planets | `Planets/PlanetFactory.swift` | Planet + Sun nodes, textures, rings |
+| Planets | `Planets/PlanetFactory.swift` | `Planets`: positions from `Astro.geocentric`, own-Sun lighting, rings |
 | Satellites | `Satellites/` | `SGP4Propagator`, `SatelliteManager`, `TLEFetcher`, `MetalSatelliteRenderer`, `SatelliteRenderer`, `SatelliteClassification` |
 | Camera | `Camera/CameraController.swift` | Cinematic camera moves |
 | Audio | `Audio/AudioController.swift` | Ambient audio (wiring present) |

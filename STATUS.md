@@ -1,11 +1,83 @@
 # Screensaver - Status
 
 ## Stage
-**Active** (2026-08-16) — phased visual overhaul shipped on branch `visual-overhaul` (7 commits,
-based on `astra-hud-redesign`@5eaabc9): real bloom, HDRI lighting, Earth atmosphere glow, satellite
-glow-sprite billboards (dead Metal renderer deleted), particle-system starfield, depth of field.
-Builds green; spot-checked live by the user, who caught one bug (satellites rendering as plain
-white blobs) that's since been fixed. See "2026-08-16 — phased visual overhaul" below.
+**Active** (2026-12-05) — render path rebuilt on branch `visual-overhaul` (uncommitted): the whole
+deduped catalog (~18.5k objects) drawn as one GPU-propagated point cloud, a real-time sunlit Earth,
+and a procedural camera loop. Verified frame-by-frame with the new preview harness
+(`scripts/preview/`), 5-minute run memory-flat, 28/28 tests. **Installed and running** on this Mac
+(Apple Development-signed, selected as the screen saver; `legacyScreenSaver` loads it, no
+launch-constraint rejection). Not notarized, so not distributable yet.
+
+## 2026-12-05 — render rebuild: whole catalog on the GPU, real Sun, cinematic camera
+
+**What the 2026-08 build actually showed** (first time anyone captured frames programmatically):
+the swarm was effectively invisible (500 sprites too small to see; HUD said 29,066); Earth was a
+dark ball with city lights everywhere (a transparent cloud shell greyed the globe, the Sun was a
+600-lumen omni light 141 units away); a quarter-screen orange Sun; planets of arbitrary size parked
+beside Earth; frames of empty black from the SCNAction camera path; an empty "SATELLITE" HUD card
+and a reticle over nothing. The "HDRI" `starfield_8k.jpg` is an ESA Gaia artist illustration with the
+spacecraft in it.
+
+**Data bugs fixed** (measured on the live CelesTrak cache): Starlink fetched twice (in "active" and
+"starlink") → census said 29,066, unique is 18,483; `isDebris` matched "debris"/"cap"/"lens" but
+CelesTrak names fragments `… DEB` → 9 debris instead of 2,684 (and CAPELLA radar sats were "debris");
+`isISS` substring-matched SWISSCUBE/AISSAT/OUTPOST MISSION; TLE epoch Julian date used Double
+division in the leap-year terms (~1.5 h off); each satellite was propagated from its own epoch
+instead of a shared "now".
+
+**What replaced it**
+- `SatelliteRenderer` — one `SCNGeometry`, one vertex per object, elements per class (own point
+  size/colour/HDR boost). A Metal geometry shader modifier solves Kepler per vertex; CPU work per
+  frame is two uniforms. Shadowed satellites (Earth's shadow cylinder) dim to 22%. ISS orbit drawn
+  as a faint gold ring (settings: "ISS Orbit Path"). Rebuilt only on catalog change or after 2
+  simulated days (float-precision guard), under `SCNTransaction.lock()`.
+- `Astro` + `KeplerOrbit` (in `SatelliteManager.swift`) — JD, GMST, almanac Sun direction, mean
+  elements + J2 secular drift → perifocal vectors. Tested.
+- Earth — blinn, 8K day/night, surface modifier masks city lights to the night side and specular to
+  water; clouds screen-blended; atmosphere shell whose fragment modifier integrates a thin
+  exponential haze along the view ray (limb-hugging, orange at the terminator, flares when backlit).
+- Sun — directional light from the real direction + a small HDR disc and glare sprite at 900 units.
+- `CameraDirector` — four shots (dusk terminator, sunrise over the limb, over the pole, pull-back to
+  the GEO ring), 50 s each, 14 s smootherstep blends on a sphere. Pure function of time — no
+  actions, no cuts. Replaces the SCNAction fly-through, the 30 s hard cut to a ground camera, and
+  the inert DOF settings (`wantsDepthOfField` was never on).
+- Removed: planets (PlanetFactory is now just the filtering helper), hero GLB models, trails,
+  quality tiers/hardware detection, focus reticle. Settings sheet trimmed to controls the saver
+  actually reads; HUD Density now actually applies.
+
+**Verification:** `scripts/preview/preview.sh` hosts the built saver in an invisible window and
+writes frames; every visual change in this pass was looked at, including two full camera loops.
+Day/night checked against reality (23:51 UTC 5 Dec → eastern US dark, terminator over the west;
+sunrise shot shows the Nile/Red Sea at ~03:00 local). 5-minute run: RSS 1.0–1.2 GB, flat (two 8K
+textures + mips); CPU ~21–28% of one core including 4K PNG snapshotting. `swift test`: 28/28 (the
+suite had not compiled since af0a8b7 — a stale `enableSwarm` assertion; removed).
+
+**Installed (2026-12-05 11:16):** Release build signed `Apple Development: Matthew Worner (TR6PAEE7JW)`,
+team PMJJD98L5C, hardened runtime + timestamp; copied to `~/Library/Screen Savers/` and selected as
+the idle screen saver (was Drift). Both `legacyScreenSaver` preview hosts mapped the binary and
+fonts; the live one rendered at ~42% CPU / 1 GB and fetched the catalog. This Mac has no Developer ID
+Application cert, so distribution (notarization) is still blocked. See `NatureVsNoise/DEPLOYMENT.md`.
+
+**2026-12-05 pm — planets back, satellites visible on 5K.** Owner saw "nothing for 30 s": at 5K the
+dots were 1–2 px (SceneKit point radius is in pixels). Now scaled by backing factor + a 50 s fading
+streak per object. Planets restored at true bearings (JPL elements + precession; tested against
+2025–26 oppositions), own-Sun phases, IAU poles, 2K textures; new planetrise shot (loop = 5 shots,
+~4 min, opens on the wide view). Fixed the render delegate being attached before the scene existed.
+Full cold-start loop captured at 5K: RSS 1.3–1.5 GB flat, CPU ~25–35% incl. PNG capture. Reinstalled
+(Apple Development-signed). 31/31 tests.
+
+**2026-12-05 late — swarm stuck at ~2,695 on the owner's Mac.** Cause: fetches replaced the catalog
+with only the groups that succeeded, and CelesTrak 403s repeat downloads within 2 h (the saver fetched
+41 min after a preview run). Now: merge-on-fetch, one download per 2 h across processes, bundled
+18,483-object snapshot as the floor. Reinstalled; the live saver's refresh got 5×200 + Starlink 403
+and kept Starlink from the snapshot. 33/33 tests.
+
+**2026-12-05 evening — full catalog.** 34,408 objects: 18,483 on published orbits + 15,925 placed
+from SATCAT (real altitude/tilt, estimated position). HUD footer states the split and what's not
+shown; APPROX column in the stats panel. Fixed a launch hang (bridged-NSString Substring parsing).
+~30% CPU, 1.3 GB flat. Reinstalled (Apple Development-signed). 35/35 tests.
+
+**Not done:** sun/starfield textures are still bundled but unused.
 
 ## 2026-08-16 — phased visual overhaul (bloom, HDRI, atmosphere, satellites, starfield, DOF)
 

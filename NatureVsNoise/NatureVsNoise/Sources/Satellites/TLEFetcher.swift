@@ -59,6 +59,7 @@ class TLEFetcher {
     // MARK: - Properties
     
     private let cacheDirectory: URL
+    private let seedFile: URL?
     private let session: URLSession
     private var lastFetchStatistics: [TLEFetchStatistics] = []
     
@@ -67,7 +68,6 @@ class TLEFetcher {
         ("active", "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=tle", 1),
         ("starlink", "https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=tle", 2),
         ("stations", "https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=tle", 1),
-        ("debris", "https://celestrak.org/NORAD/elements/gp.php?GROUP=1982-092&FORMAT=tle", 3),
         ("cosmos_debris", "https://celestrak.org/NORAD/elements/gp.php?GROUP=cosmos-2251-debris&FORMAT=tle", 3),
         ("fengyun_debris", "https://celestrak.org/NORAD/elements/gp.php?GROUP=fengyun-1c-debris&FORMAT=tle", 3),
         ("iridium_debris", "https://celestrak.org/NORAD/elements/gp.php?GROUP=iridium-33-debris&FORMAT=tle", 3)
@@ -75,12 +75,13 @@ class TLEFetcher {
     
     // MARK: - Initialization
     
-    init() {
-        // Create cache directory in app support
+    /// `seedFile`: a bundled snapshot in the cache's own format (`8K/tle_snapshot.json`) — the floor
+    /// under every group, so a first run, an offline Mac or a refused download still draws the swarm.
+    init(cacheDirectory: URL? = nil, seedFile: URL? = nil) {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        cacheDirectory = appSupport.appendingPathComponent("NatureVsNoise/TLECache")
-        
-        try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        self.cacheDirectory = cacheDirectory ?? appSupport.appendingPathComponent("NatureVsNoise/TLECache")
+        self.seedFile = seedFile
+        try? FileManager.default.createDirectory(at: self.cacheDirectory, withIntermediateDirectories: true)
         
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
@@ -91,51 +92,77 @@ class TLEFetcher {
     
     // MARK: - Cache Management
     
-    /// Load cached TLE data if available and not too old
-    /// - Parameter maxAge: Maximum cache age in seconds (default 24 hours)
-    /// - Returns: Dictionary of category → TLE content, or nil if cache is stale/missing
-    func loadCachedTLEData(maxAge: TimeInterval = 86400) -> [String: String]? {
-        let cacheFile = cacheDirectory.appendingPathComponent("tle_data.json")
-        
-        guard let data = try? Data(contentsOf: cacheFile),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tleData = json["data"] as? [String: String],
-              let timestamp = json["timestamp"] as? TimeInterval else {
-            #if DEBUG
-            print("📡 TLEFetcher: No valid cache found")
-            #endif
-            return nil
-        }
-        
-        // Check cache freshness
-        let age = Date().timeIntervalSince1970 - timestamp
-        guard age < maxAge else {
-            #if DEBUG
-            print("📡 TLEFetcher: Cache expired (age: \(Int(age/3600))h)")
-            #endif
-            return nil
-        }
-        
-        #if DEBUG
-        print("✅ TLEFetcher: Loaded cache (age: \(Int(age/60))min, \(tleData.count) categories)")
-        #endif
-        
-        return tleData
+    /// Every group we hold: the cache (any age — days-old TLEs still draw fine) over the bundled
+    /// snapshot. A group missing from one is filled from the other, so the swarm never shrinks to
+    /// whatever the last download happened to get (it once showed 2,695 of 18,483 for a day).
+    func storedGroups() -> [String: String] {
+        let seed = seedFile.flatMap(Self.groups(in:)) ?? [:]
+        let cached = Self.groups(in: cacheDirectory.appendingPathComponent("tle_data.json")) ?? [:]
+        return seed.merging(cached) { _, newer in newer }
     }
-    
-    /// Get cache age in seconds, or nil if no cache exists
-    var cacheAge: TimeInterval? {
-        let cacheFile = cacheDirectory.appendingPathComponent("tle_data.json")
-        
-        guard let data = try? Data(contentsOf: cacheFile),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let timestamp = json["timestamp"] as? TimeInterval else {
-            return nil
-        }
-        
-        return Date().timeIntervalSince1970 - timestamp
+
+    private static func groups(in file: URL) -> [String: String]? {
+        guard let data = try? Data(contentsOf: file),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return json["data"] as? [String: String]
     }
-    
+
+    /// CelesTrak publishes every 2 hours and refuses — then firewalls — clients that re-download
+    /// sooner. Several saver processes share this cache (one per display, plus Settings previews).
+    static let minimumFetchInterval: TimeInterval = 2 * 3600
+
+    /// Claims the download slot for every process sharing this cache. False if anyone tried, successful
+    /// or not, within `minimumFetchInterval`.
+    func claimFetchSlot(now: Date = Date()) -> Bool {
+        claimSlot("last_fetch_attempt", every: Self.minimumFetchInterval, now: now)
+    }
+
+    private func claimSlot(_ name: String, every interval: TimeInterval, now: Date = Date()) -> Bool {
+        let stamp = cacheDirectory.appendingPathComponent(name)
+        if let last = (try? FileManager.default.attributesOfItem(atPath: stamp.path))?[.modificationDate] as? Date,
+           now.timeIntervalSince(last) < interval {
+            return false
+        }
+        try? Data().write(to: stamp)
+        try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: stamp.path)
+        return true
+    }
+
+    /// SATCAT CSV → one line per object still in Earth orbit with known orbit size:
+    /// "id,type,ops,inclination,apogee,perigee,name" (name last — it may contain commas). Nil if the
+    /// download doesn't look like the catalog (an error page, a truncated file).
+    static func compactSatcat(_ csv: String) -> String? {
+        var lines = csv.split(whereSeparator: \.isNewline).makeIterator()
+        guard let header = lines.next().map(csvFields) else { return nil }
+        let col = Dictionary(header.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let names = ["NORAD_CAT_ID", "OBJECT_TYPE", "OPS_STATUS_CODE", "INCLINATION", "APOGEE", "PERIGEE",
+                     "OBJECT_NAME", "DECAY_DATE", "ORBIT_CENTER", "DATA_STATUS_CODE"]
+        guard names.allSatisfy({ col[$0] != nil }) else { return nil }
+        var out: [String] = []
+        while let line = lines.next() {
+            let f = csvFields(line)
+            func v(_ name: String) -> String { let i = col[name]!; return i < f.count ? f[i] : "" }
+            guard v("DECAY_DATE").isEmpty, v("ORBIT_CENTER") == "EA",
+                  !["NCE", "NIE", "NEA"].contains(v("DATA_STATUS_CODE")),
+                  Double(v("INCLINATION")) != nil, Double(v("APOGEE")) != nil, Double(v("PERIGEE")) != nil else { continue }
+            out.append([v("NORAD_CAT_ID"), v("OBJECT_TYPE"), v("OPS_STATUS_CODE"), v("INCLINATION"),
+                        v("APOGEE"), v("PERIGEE"), v("OBJECT_NAME")].joined(separator: ","))
+        }
+        return out.count > 1000 ? out.joined(separator: "\n") : nil
+    }
+
+    /// Splits one CSV line, honouring double-quoted fields (names like "OBJECT A, B").
+    private static func csvFields<S: StringProtocol>(_ line: S) -> [String] {
+        var fields: [String] = [], field = "", quoted = false
+        for ch in line {
+            if ch == "\"" { quoted.toggle() }
+            else if ch == ",", !quoted { fields.append(field); field = "" }
+            else { field.append(ch) }
+        }
+        fields.append(field)
+        return fields
+    }
+
     // MARK: - Data Fetching
     
     /// Fetch fresh TLE data from CelesTrak with validation
@@ -209,23 +236,25 @@ class TLEFetcher {
             }
         }
         
-        // Cache the data if we got anything
-        if !tleData.isEmpty {
-            saveToCache(tleData)
+        // The full catalog (every object ever launched, ~7 MB) changes slowly: once a day is plenty.
+        if categories == nil, claimSlot("last_satcat_attempt", every: 86400),
+           let url = URL(string: "https://celestrak.org/pub/satcat.csv"),
+           let download = try? await session.data(from: url),
+           (download.1 as? HTTPURLResponse)?.statusCode == 200,
+           let compact = String(data: download.0, encoding: .utf8).flatMap(Self.compactSatcat) {
+            tleData["satcat"] = compact
         }
-        
-        // Report errors but don't fail if we have some data
-        if tleData.isEmpty {
-            throw TLEFetcherError.noDataAvailable
-        }
-        
-        if !fetchErrors.isEmpty {
-            #if DEBUG
-            print("⚠️ TLEFetcher: Fetch completed with errors: \(fetchErrors.joined(separator: ", "))")
-            #endif
-        }
-        
-        return tleData
+
+        guard !tleData.isEmpty else { throw TLEFetcherError.noDataAvailable }
+        #if DEBUG
+        if !fetchErrors.isEmpty { print("⚠️ TLEFetcher: Fetch completed with errors: \(fetchErrors.joined(separator: ", "))") }
+        #endif
+
+        // Merge into what's stored *now* (another saver process may have written meanwhile): a group
+        // that failed this time keeps its last good copy instead of vanishing from the swarm.
+        let merged = storedGroups().merging(tleData) { _, fresh in fresh }
+        saveToCache(merged)
+        return merged
     }
     
     // MARK: - TLE Validation

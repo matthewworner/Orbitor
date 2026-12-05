@@ -1,7 +1,7 @@
 import SpriteKit
 
 /// Top-right **telemetry dashboard** (Astra HUD): total tracked objects with an
-/// ACTIVE / DEBRIS / DECAY breakdown. Driven by `SatelliteManager.OrbitalCensus`.
+/// ACTIVE / DEBRIS / APPROX breakdown (APPROX = placed from the catalog, no published orbit). Driven by `SatelliteManager.OrbitalCensus`.
 /// (Replaces the old combined stats panel; the altitude/velocity readout now lives
 /// in the bottom-left contextual-focus panel.)
 class StatsPanel: SKNode {
@@ -13,6 +13,7 @@ class StatsPanel: SKNode {
     private let totalLabel: SKLabelNode
     private let activeValue: SKLabelNode
     private let debrisValue: SKLabelNode
+    private let approxValue: SKLabelNode
 
     private var displayedTotal = 0
 
@@ -22,6 +23,7 @@ class StatsPanel: SKNode {
                                weight: .bold, hAlign: .right)
         activeValue = .hudLabel("—", size: 11, color: MissionControlTheme.white)
         debrisValue = .hudLabel("—", size: 11, color: MissionControlTheme.white)
+        approxValue = .hudLabel("—", size: 11, color: MissionControlTheme.textMut)
         super.init()
         setupUI()
     }
@@ -29,7 +31,7 @@ class StatsPanel: SKNode {
     required init?(coder aDecoder: NSCoder) {
         panel = GlassPanel(size: CGSize(width: StatsPanel.panelWidth, height: StatsPanel.panelHeight))
         totalLabel = SKLabelNode(); activeValue = SKLabelNode()
-        debrisValue = SKLabelNode()
+        debrisValue = SKLabelNode(); approxValue = SKLabelNode()
         super.init(coder: aDecoder)
         setupUI()
     }
@@ -59,10 +61,10 @@ class StatsPanel: SKNode {
         div.strokeColor = .clear
         c.addChild(div)
 
-        // 2 breakdown columns (DECAY omitted — not derivable from TLE data)
         let cols: [(String, SKLabelNode)] = [("ACTIVE", activeValue),
-                                             ("DEBRIS", debrisValue)]
-        let colW = (w - 24) / 2
+                                             ("DEBRIS", debrisValue),
+                                             ("APPROX", approxValue)]
+        let colW = (w - 24) / 3
         for (i, (title, value)) in cols.enumerated() {
             let x = 12 + CGFloat(i) * colW
             let t = SKLabelNode.hudLabel(title, size: 8, color: MissionControlTheme.textMut)
@@ -79,6 +81,7 @@ class StatsPanel: SKNode {
         animateTotal(to: census.total)
         activeValue.text = format(census.activeTotal)
         debrisValue.text = format(census.debris)
+        approxValue.text = format(census.approximate)
     }
 
     private func animateTotal(to target: Int) {

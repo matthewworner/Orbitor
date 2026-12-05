@@ -37,7 +37,7 @@ Unless told otherwise, **"the screensaver" = `NatureVsNoise/`.**
 Screensaver/
 ├── NatureVsNoise/             ✅ canonical project (build here)
 │   ├── NatureVsNoise.xcodeproj
-│   ├── 8K/                    textures + active_satellites.tle (14 sats, offline fallback)
+│   ├── 8K/                    textures + tle_snapshot.json (full catalog floor) + active_satellites.tle (14, last resort)
 │   ├── NatureVsNoise/Sources/ Swift source (see source map below)
 │   ├── NatureVsNoiseTests/    SGP4 + flags tests (no runnable target yet)
 │   ├── tvOS/                  tvOS variant
@@ -63,9 +63,9 @@ Screensaver/
 |:---|:---|
 | `NatureVsNoiseView.swift` | Main `ScreenSaverView` — wires scene, swarm, HUD, camera |
 | `FeatureFlags.swift` | User settings / quality / counts (UserDefaults) |
-| `Planets/PlanetFactory.swift` | Sun + 8 planets, textures, rings |
-| `Satellites/` | `SGP4Propagator`, `SatelliteManager`, `TLEFetcher`, `MetalSatelliteRenderer`, `SatelliteRenderer`, `SatelliteClassification` |
-| `Camera/CameraController.swift` | Cinematic camera |
+| `Planets/PlanetFactory.swift` | `Planets`: the 7 planets at true bearings (`Astro.geocentric`), own-Sun lighting, IAU poles, Saturn rings; + texture-filtering helper |
+| `Satellites/` | `SatelliteManager` (+ `Astro`, `KeplerOrbit`), `SatelliteRenderer` (GPU swarm), `TLEFetcher`, `SatelliteClassification`, `SGP4Propagator` (tested, not in render path) |
+| `CameraDirector` (in `NatureVsNoiseView.swift`) | 5-shot loop, cross-faded: dusk → sunrise → planetrise (next planet each loop) → pole → wide; sessions open on the wide shot |
 | `Audio/AudioController.swift` | Ambient audio |
 | `UI/` | Astra **SpriteKit** HUD — `HUDOverlay`, `Themes/MissionControlTheme`, `Components/`, `Data/` |
 | `CrossPlatform/` | `TextureManager`, `MaterialFactory`, `OrbitalModels`, `ImageLoader` |
@@ -73,9 +73,24 @@ Screensaver/
 ## How the satellites work (don't misquote the numbers)
 
 - **Live:** `TLEFetcher` pulls several CelesTrak GROUP endpoints (active / starlink / stations /
-  debris) — tens of thousands of objects when online.
-- **Offline:** falls back to **14** bundled TLEs (`8K/active_satellites.tle`).
-- **Rendered:** the Metal swarm is **capped at 5,000** points (`maxSatellites`). Fetched ≠ rendered.
+  3 debris clouds). The groups overlap, so `SatelliteManager.uniqued` merges by NORAD number —
+  **~18,500 objects with published orbits** (Dec 2026).
+- **Catalog-placed:** the other ~15,900 objects still in orbit (dead satellites, rocket bodies, most
+  debris) have no public orbit group. CelesTrak's SATCAT (`pub/satcat.csv`, fetched daily) gives their
+  real apogee/perigee/inclination; RAAN, argument of perigee and phase are drawn from the NORAD number
+  (`SatelliteManager.approximateSatellites`) — right shell and tilt, estimated position. Flagged
+  `isApproximate`; HUD shows the count (APPROX) and the footer states the split. **~34,400 total**:
+  ~17,000 working, ~17,500 debris (dead payloads count as debris).
+- **Stored:** cache (any age) over a bundled full snapshot (`8K/tle_snapshot.json`, cache format,
+  18,483 objects from 2026-12-05) — a group missing from one is filled from the other, so a refused or
+  partial download never shrinks the swarm. Downloads: at most one per 2 h across all saver processes
+  (`TLEFetcher.claimFetchSlot`) — CelesTrak answers repeats with HTTP 403 and firewalls persistent
+  clients. Refresh the snapshot before a release: copy a fresh `tle_data.json` over it.
+- **Rendered:** **all of them**, as one SceneKit point geometry. Each vertex carries a two-body orbit;
+  a **Metal-syntax** geometry shader modifier solves Kepler per vertex per frame. Rebuilt only when
+  the catalog changes. GLSL modifiers render magenta on this SDK — write Metal.
+- **Clock:** sim time starts at real "now" and runs 100×; Earth yaw = GMST + π/2 (SCNSphere puts
+  longitude 0 at +Z), Sun from the almanac formula. ECI→scene axes: (x, z, −y).
 
 ---
 
@@ -88,6 +103,11 @@ cp -R ~/Library/Developer/Xcode/DerivedData/NatureVsNoise-*/Build/Products/Relea
   ~/Library/Screen\ Savers/
 # then: System Settings → Screen Saver → "Nature vs Noise" → Preview
 ```
+
+**See it without System Settings:** `scripts/preview/preview.sh <outDir> [seconds] [every]` builds an
+ad-hoc copy, hosts the saver in an invisible window, and writes PNG frames (+
+`scripts/preview/contact_sheet.py` to tile them). `NVN_DIRECTOR_OFFSET=<s>` jumps the camera loop
+(shots are 50 s apart). **Look at frames before calling any visual change done.**
 
 **Signing:** macOS 26.5+ rejects ad-hoc-signed screensavers (AMFI launch-constraint). Developer ID
 signature required to run locally; notarization required to distribute. See `NatureVsNoise/DEPLOYMENT.md`.

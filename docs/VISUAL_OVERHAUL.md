@@ -24,3 +24,14 @@ The user was unimpressed. The code was reverted rather than iterated further.
 - Assume `SCNView.pointOfView` set in `init` sticks after the view gets a window.
 
 The shipping screensaver is again the 2026-08-08 SceneKit swarm + Astra HUD on `astra-hud-redesign`.
+
+## Resolved — 2026-12-05
+
+The missing piece was the preview loop. `scripts/preview/preview.sh` now renders frames of the real
+built saver, and the December rebuild was iterated against them. Two findings for whoever is next:
+
+- **Shader modifiers are fine on this SDK when written in Metal syntax** (`float3`, `saturate`,
+  `scn_frame.viewTransform`, `scn_node.modelViewTransform`). Only GLSL gives the magenta error shader.
+  Earth, atmosphere and the satellite swarm all use Metal-syntax modifiers.
+- **Drive the camera procedurally from one clock** (`CameraDirector`), with exposure adaptation off.
+  No jitter across two full loops, and no `pointOfView` surprises because the one camera never changes.

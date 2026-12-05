@@ -1,5 +1,31 @@
 # Tasks
 
+## ✅ 2026-12-05 — render rebuild (GPU swarm, real Sun/Earth, camera director, data fixes)
+- [x] Preview harness: `scripts/preview/preview.sh` + `contact_sheet.py` (frames without System Settings)
+- [x] Catalog dedupe by NORAD number (census 29,066 → 18,483 real)
+- [x] Debris = CelesTrak `… DEB` / `R/B` naming (9 → 2,684); ISS match = `ISS (` modules only
+- [x] TLE epoch → JD fixed (~1.5 h off); all objects propagated from a shared "now"
+- [x] Whole catalog as one GPU point cloud, Kepler in a Metal geometry modifier, Earth-shadow dimming
+- [x] Earth: real GMST rotation, real Sun, night-only city lights, water-only glint, lit clouds, limb atmosphere
+- [x] CameraDirector shot loop replaces SCNAction path + 30 s ground-camera cut
+- [x] Planets / hero models / trails / quality tiers / reticle / empty info card removed
+- [x] Settings sheet: only controls the saver reads; HUD Density wired; "ISS Orbit Path" toggle
+- [x] Tests: 10 new (Astro, KeplerOrbit, dedupe, naming); suite compiles again → 28/28
+- [x] Build Apple Development-signed, install to `~/Library/Screen Savers/`, select as screen saver
+      (2026-12-05; `legacyScreenSaver` loads and renders it — `NatureVsNoise/DEPLOYMENT.md`)
+- [ ] **Owner:** watch a full 4-shot loop (~3.5 min) on the real screen; say what looks off
+- [ ] Developer ID Application cert + notarize, only if it's going to be shared
+- [ ] Commit the rebuild on `visual-overhaul` (left uncommitted for review)
+- [x] Planets back at true bearings + planetrise shot; satellites scaled for Retina/5K + motion streaks (2026-12-05 pm)
+- [x] Swarm shrank to ~2,695 after a refused download — merge-on-fetch, 2 h shared fetch slot, bundled snapshot (2026-12-05 late)
+- [x] All catalogued objects in orbit (34,408): SATCAT-placed objects + on-screen statement of what's tracked (2026-12-05 evening)
+- [ ] Optional: faint haze for the ~1.2 M untracked 1–10 cm fragments (ESA altitude profile), labelled as an estimate
+- [ ] Before each release: refresh `NatureVsNoise/8K/tle_snapshot.json` from a fresh `tle_data.json` (incl. `satcat`)
+- [ ] Drop the still-unused sun/starfield textures from the bundle (needs pbxproj edits; planets use theirs again)
+- [ ] Optional: the real Moon — `Resources/Textures/8K/moon_8k.jpg` exists but isn't bundled
+- [ ] Optional: dead UI left in place — `InfoCardView`/`NotableSatellites` (nothing shows the card now),
+      FeatureFlags `showLabels`/`maxSatelliteCount`/`enableToySats` (only tests read them)
+
 ## ✅ 2026-08-16 — phased visual overhaul (bloom/HDRI/atmosphere/satellites/starfield/DOF)
 - [x] Real bloom + locked exposure adaptation, both cameras (49dfb28)
 - [x] Real HDRI lighting environment via the already-bundled `starfield_8k` texture (1a45bc6)
