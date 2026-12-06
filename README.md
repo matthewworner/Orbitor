@@ -188,13 +188,13 @@ objects: [docs/STITCH_PROMPTS.md](docs/STITCH_PROMPTS.md), `docs/stitch-base/`.
 
 | Metric | Status |
 |--------|--------|
-| Version | 1.3.0 (MARKETING_VERSION in `NatureVsNoise.xcodeproj`) |
+| Version | 1.3.1 (MARKETING_VERSION in `NatureVsNoise.xcodeproj`) |
 | Build | ✅ SUCCEEDED (Release, arm64) |
 | Tests | 35 / 35 pass (`swift test` from `NatureVsNoise/`) |
 | Code Signing | Developer ID + notarised for releases; Apple Development for local builds |
 | Textures | 14 files, 69MB |
 | TLE Data | Full catalogue snapshot bundled (18,483 orbits + 34,391 catalogue rows, 2026-12-05) |
-| Audio | Ambient + Saturn bundled (8 other planet voices still silent placeholders) |
+| Audio | Saturn (NASA/JPL) bundled, off by default; no ambient bed since 1.3.1 |
 
 ## License
 

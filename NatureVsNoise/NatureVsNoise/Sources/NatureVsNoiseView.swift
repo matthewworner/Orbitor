@@ -240,8 +240,7 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         renderer(sceneView, updateAtTime: CACurrentMediaTime())
         sceneView.isPlaying = true
 
-        if FeatureFlags.enableAudio,
-           Bundle(for: type(of: self)).path(forResource: "ambient_solar_wind", ofType: "mp3", inDirectory: "Audio") != nil {
+        if FeatureFlags.enableAudio {   // missing layer files are skipped by AudioController
             audioController = AudioController()
             logToFile("🔊 Audio enabled and initialized")
         }

@@ -2,6 +2,17 @@
 
 All notable changes to Nature vs Noise Screensaver.
 
+## [2026-12-06] - 1.3.1: licence, security policy, clean audio
+
+- **MIT `LICENSE` and `SECURITY.md` added.** The README already said MIT, but the file was missing, so GitHub
+  showed no licence. Private vulnerability reporting is on.
+- **Credits corrected.** The textures are Solar System Scope (CC BY 4.0), not NASA public domain. JetBrains
+  Mono (OFL) and the NASA/JPL Saturn audio are credited too.
+- **Removed `ambient_solar_wind.mp3`.** It was an Envato Elements preview clip, which isn't licensed for
+  redistribution. Audio is off by default. With audio on, the Saturn layer still plays: the start check
+  no longer requires the ambient file.
+- **1.3.1 released**, replacing 1.3.0. The 1.3.0 download (which contained the clip) was removed.
+
 ## [2026-12-05 evening] - Every catalogued object in orbit: 34,408, and the screen says what they are
 
 - **+15,925 objects.** The public catalog has 34,400 objects still in orbit; CelesTrak's orbit groups
