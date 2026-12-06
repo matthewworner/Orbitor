@@ -198,6 +198,8 @@ objects: [docs/STITCH_PROMPTS.md](docs/STITCH_PROMPTS.md), `docs/stitch-base/`.
 
 ## License
 
-- **Code**: MIT
-- **Textures**: NASA (Public Domain)  
-- **TLE Data**: CelesTrak
+- **Code:** MIT, see [LICENSE](LICENSE)
+- **Textures:** [Solar System Scope](https://www.solarsystemscope.com/textures/) (CC BY 4.0), based on NASA imagery
+- **Font:** JetBrains Mono (SIL Open Font License 1.1)
+- **Orbit data:** [CelesTrak](https://celestrak.org)
+- **Saturn audio:** NASA/JPL Cassini (public domain)
