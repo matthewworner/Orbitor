@@ -2,6 +2,10 @@
 
 All notable changes to Nature vs Noise Screensaver.
 
+## Unreleased
+
+- The rotating ticker says "EST. POSITION" too (1.3.2 still says "APPROX" there).
+
 ## [2026-12-12] - 1.3.2: the screen explains what you are looking at
 
 - **The clock shows the time on screen, not the time now.** The scene runs at 100× real time, so the clock

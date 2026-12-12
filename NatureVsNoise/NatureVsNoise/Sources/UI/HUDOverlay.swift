@@ -895,7 +895,7 @@ final class AmbientTicker: SKNode {
                 "UNTRACKED · ~1.2 million fragments of 1–10 cm, too small to follow (ESA estimate)"
             ]
             if c.approximate > 0 {
-                stats.append("APPROX · \(format(c.approximate)) have no published orbit: drawn at their real altitude and tilt")
+                stats.append("EST. POSITION · \(format(c.approximate)) have no published orbit: real altitude and tilt, estimated position")
             }
             setText(stats[(rotateIndex / 2) % stats.count], color: MissionControlTheme.primaryCyan)
         } else {
