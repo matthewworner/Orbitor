@@ -2,7 +2,7 @@
 
 **A free screensaver for Mac that shows every catalogued object orbiting Earth: all 34,408 of them.**
 
-![Sunrise over Earth through a band of satellites and debris](docs/screenshots/sunrise.jpg)
+![Sunrise over Earth through a band of satellites and debris, with the geostationary belt and Mercury labelled](docs/screenshots/sunrise.jpg)
 
 ## Install
 
@@ -35,8 +35,8 @@ it uses the copy of the catalogue that comes inside it.
 
 | | |
 |:---:|:---:|
-| ![Night side of Earth inside the swarm, 34,408 objects](docs/screenshots/night-side.jpg) | ![Jupiter and Mars rising over the swarm](docs/screenshots/jupiter-mars.jpg) |
-| The night side, city lights and the swarm | Jupiter and Mars, where they really are tonight |
+| ![Night side of Earth inside the swarm, with the ISS marked](docs/screenshots/night-side.jpg) | ![Saturn and Neptune rising over the swarm, each with its real distance](docs/screenshots/saturn-neptune.jpg) |
+| The night side, city lights, the swarm and the ISS | Saturn and Neptune, in their real direction tonight |
 
 - **Every catalogued object still in orbit.** 18,483 fly their published orbits from CelesTrak,
   refreshed every couple of hours. 15,925 more have no public orbit, so they are placed from the
@@ -54,7 +54,9 @@ it uses the copy of the catalogue that comes inside it.
 - **A slow camera loop** of about four minutes: dusk, sunrise through the swarm, a planet rising
   over Earth (a different one each time), over the pole, and a wide view out to the
   geostationary ring.
-- **A mission-control display** with a live clock, the counts, a colour key and a line of facts.
+- **A display that explains itself:** the counts, a colour key that says what each colour is, labels
+  on the ISS, the geostationary belt and each planet (with its real distance), the time shown and
+  its 100× speed, and a footer saying what is not to scale.
   It runs smoothly: all 34,408 objects move on the graphics chip for about 30% of one CPU core.
 
 <details>
