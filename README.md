@@ -188,7 +188,7 @@ objects: [docs/STITCH_PROMPTS.md](docs/STITCH_PROMPTS.md), `docs/stitch-base/`.
 
 | Metric | Status |
 |--------|--------|
-| Version | 1.3.1 (MARKETING_VERSION in `NatureVsNoise.xcodeproj`) |
+| Version | 1.3.2 (MARKETING_VERSION in `NatureVsNoise.xcodeproj`) |
 | Build | ✅ SUCCEEDED (Release, arm64) |
 | Tests | 35 / 35 pass (`swift test` from `NatureVsNoise/`) |
 | Code Signing | Developer ID + notarised for releases; Apple Development for local builds |

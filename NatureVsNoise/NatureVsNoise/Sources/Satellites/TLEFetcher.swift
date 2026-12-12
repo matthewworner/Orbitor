@@ -96,15 +96,20 @@ class TLEFetcher {
     /// snapshot. A group missing from one is filled from the other, so the swarm never shrinks to
     /// whatever the last download happened to get (it once showed 2,695 of 18,483 for a day).
     func storedGroups() -> [String: String] {
-        let seed = seedFile.flatMap(Self.groups(in:)) ?? [:]
-        let cached = Self.groups(in: cacheDirectory.appendingPathComponent("tle_data.json")) ?? [:]
-        return seed.merging(cached) { _, newer in newer }
+        let seed = seedFile.flatMap(Self.stored(in:))
+        let cached = Self.stored(in: cacheDirectory.appendingPathComponent("tle_data.json"))
+        storedDate = [seed?.date, cached?.date].compactMap { $0 }.max()
+        return (seed?.groups ?? [:]).merging(cached?.groups ?? [:]) { _, newer in newer }
     }
 
-    private static func groups(in file: URL) -> [String: String]? {
+    /// When the newest catalogue `storedGroups()` found was downloaded.
+    private(set) var storedDate: Date?
+
+    private static func stored(in file: URL) -> (groups: [String: String], date: Date?)? {
         guard let data = try? Data(contentsOf: file),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return json["data"] as? [String: String]
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let groups = json["data"] as? [String: String] else { return nil }
+        return (groups, (json["timestamp"] as? Double).map(Date.init(timeIntervalSince1970:)))
     }
 
     /// CelesTrak publishes every 2 hours and refuses — then firewalls — clients that re-download

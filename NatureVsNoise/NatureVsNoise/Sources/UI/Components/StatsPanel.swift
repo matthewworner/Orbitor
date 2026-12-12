@@ -1,7 +1,7 @@
 import SpriteKit
 
 /// Top-right **telemetry dashboard** (Astra HUD): total tracked objects with an
-/// ACTIVE / DEBRIS / APPROX breakdown (APPROX = placed from the catalog, no published orbit). Driven by `SatelliteManager.OrbitalCensus`.
+/// ACTIVE / DEBRIS / EST. POSITION breakdown (placed from the catalog, no published orbit). Driven by `SatelliteManager.OrbitalCensus`.
 /// (Replaces the old combined stats panel; the altitude/velocity readout now lives
 /// in the bottom-left contextual-focus panel.)
 class StatsPanel: SKNode {
@@ -63,7 +63,7 @@ class StatsPanel: SKNode {
 
         let cols: [(String, SKLabelNode)] = [("ACTIVE", activeValue),
                                              ("DEBRIS", debrisValue),
-                                             ("APPROX", approxValue)]
+                                             ("EST. POSITION", approxValue)]
         let colW = (w - 24) / 3
         for (i, (title, value)) in cols.enumerated() {
             let x = 12 + CGFloat(i) * colW

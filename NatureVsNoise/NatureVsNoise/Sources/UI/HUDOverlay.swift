@@ -27,8 +27,19 @@ class HUDOverlay: SKScene {
     private var missionPanel: GlassPanel!
     private var clockLabel: SKLabelNode!
     private var trackingDot: SKShapeNode!
+    private var speedLabel: SKLabelNode!
     private var osFooter: SKLabelNode!
     private var footerStrip: SKLabelNode!
+    private var footerScale: SKLabelNode!
+
+    /// Names pinned to the ISS, the geostationary belt and the planets; placed by the view every frame.
+    let sceneLabels = SceneLabels()
+
+    /// The moment the scene shows (the view's simulated clock), how fast it runs, and when the
+    /// catalogue was downloaded — all set by the view.
+    var simDate = Date()
+    var timeScale: Double = 100 { didSet { speedLabel?.text = String(format: "%.0f× SPEED", timeScale) } }
+    var catalogDate: Date?
 
     // Settings
     var infoDensity: InfoDensity = .moderate {
@@ -50,10 +61,20 @@ class HUDOverlay: SKScene {
 
     private let utcFormatter: DateFormatter = {
         let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "dd MMM HH:mm"          // minutes, not seconds: at 100× the seconds are a blur
         f.timeZone = TimeZone(identifier: "UTC")
         return f
     }()
+
+    private let ageFormatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.unitsStyle = .full
+        return f
+    }()
+
+    private let version = Bundle(for: HUDOverlay.self).infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
 
     // MARK: - Initialization
 
@@ -77,6 +98,8 @@ class HUDOverlay: SKScene {
         MissionControlTheme.registerFonts(in: Bundle(for: HUDOverlay.self))
 
         setupBackground()
+        sceneLabels.zPosition = -50            // under the panels
+        addChild(sceneLabels)
         setupMissionCluster()
 
         // Top-right telemetry dashboard
@@ -99,11 +122,16 @@ class HUDOverlay: SKScene {
         factOverlay = FactOverlay()
         addChild(factOverlay)
 
-        // Footer: exactly what is (and isn't) on screen — rewritten from the census each tick.
+        // Footer: exactly what is (and isn't) on screen — rewritten from the census each tick —
+        // and what isn't to scale.
         footerStrip = SKLabelNode.hudLabel("LOADING CATALOG…",
-                                           size: 9, color: MissionControlTheme.textMuted.withAlphaComponent(0.8),
+                                           size: 10, color: MissionControlTheme.textMuted.withAlphaComponent(0.9),
                                            hAlign: .center, vAlign: .bottom)
         addChild(footerStrip)
+        footerScale = SKLabelNode.hudLabel(Self.scaleStatement,
+                                           size: 10, color: MissionControlTheme.textMuted.withAlphaComponent(0.9),
+                                           hAlign: .center, vAlign: .bottom)
+        addChild(footerScale)
 
         // Ambient ticker (slim one-liner above the footer strip)
         ambientTicker = AmbientTicker()
@@ -159,11 +187,11 @@ class HUDOverlay: SKScene {
         title.position = CGPoint(x: 14, y: 70 - 18)
         c.addChild(title)
 
-        let clockCaption = SKLabelNode.hudLabel("SYSTEM_TIME_UTC", size: 8, color: MissionControlTheme.textMut)
+        let clockCaption = SKLabelNode.hudLabel("TIME SHOWN · UTC", size: 8, color: MissionControlTheme.textMut)
         clockCaption.position = CGPoint(x: 14, y: 70 - 34)
         c.addChild(clockCaption)
 
-        clockLabel = SKLabelNode.hudLabel("00:00:00", size: 18, color: MissionControlTheme.white)
+        clockLabel = SKLabelNode.hudLabel("--", size: 18, color: MissionControlTheme.white)
         clockLabel.position = CGPoint(x: 14, y: 70 - 54)
         c.addChild(clockLabel)
 
@@ -183,13 +211,22 @@ class HUDOverlay: SKScene {
             .fadeAlpha(to: 0.3, duration: 1.0), .fadeAlpha(to: 1.0, duration: 1.0)
         ])))
 
-        let pillLabel = SKLabelNode.hudLabel("TRACKING", size: 9, color: MissionControlTheme.primaryCyan, weight: .bold)
-        pillLabel.position = CGPoint(x: 330 - 76, y: 70 - 40)
-        c.addChild(pillLabel)
+        // The scene starts at the real "now" and runs fast; say so, or the clock looks broken.
+        speedLabel = SKLabelNode.hudLabel(String(format: "%.0f× SPEED", timeScale), size: 9,
+                                          color: MissionControlTheme.primaryCyan, weight: .bold)
+        speedLabel.position = CGPoint(x: 330 - 76, y: 70 - 40)
+        c.addChild(speedLabel)
 
-        // OS version footer (below the panel)
-        osFooter = SKLabelNode.hudLabel("OS_VERSION: v4.2.0-STABLE     LINK: ACTIVE_DOWNLINK",
-                                        size: 8, color: MissionControlTheme.primarySoft.withAlphaComponent(0.4))
+        // Version + where the data comes from and how fresh it is (below the panel)
+        osFooter = SKLabelNode.hudLabel("v\(version)", size: 9,
+                                        color: MissionControlTheme.primarySoft.withAlphaComponent(0.6))
+    }
+
+    /// "v1.3.2 · CATALOGUE: CELESTRAK, UPDATED 2 HOURS AGO"
+    private func provenance() -> String {
+        let source = catalogDate.map { "CELESTRAK, UPDATED " + ageFormatter.localizedString(for: $0, relativeTo: Date()) }
+            ?? "BUNDLED COPY"
+        return "v\(version)   ·   " + "CATALOGUE: \(source)".uppercased()
     }
 
     // MARK: - Layout
@@ -204,16 +241,18 @@ class HUDOverlay: SKScene {
         statsPanel.position = CGPoint(x: size.width - m - StatsPanel.panelWidth,
                                       y: size.height - m - StatsPanel.panelHeight)
 
-        focusPanel.position = CGPoint(x: m, y: m)
-        legendPanel.position = CGPoint(x: size.width - m - ClassificationLegend.panelWidth, y: m)
+        // Bottom panels sit above the two footer lines, which can be wider than the gap between them.
+        let bottom: CGFloat = 46
+        focusPanel.position = CGPoint(x: m, y: bottom)
+        legendPanel.position = CGPoint(x: size.width - m - ClassificationLegend.panelWidth, y: bottom)
 
         infoCard.position = CGPoint(x: size.width - m - 240, y: size.height / 2 + 20)
         factOverlay.position = CGPoint(x: size.width / 2 - 160, y: 96)
-        footerStrip.position = CGPoint(x: size.width / 2, y: 6)
+        footerStrip.position = CGPoint(x: size.width / 2, y: 21)
+        footerScale.position = CGPoint(x: size.width / 2, y: 6)
 
-
-        // Ambient ticker sits just above the footer coord strip, left-anchored from center.
-        ambientTicker.position = CGPoint(x: size.width / 2 - 150, y: 22)
+        // Ambient ticker sits just above the footer, left-anchored from center.
+        ambientTicker.position = CGPoint(x: size.width / 2 - 150, y: 50)
 
         rebuildBackground()
     }
@@ -268,14 +307,19 @@ class HUDOverlay: SKScene {
         var parts = ["SHOWING \(n(c.total)) CATALOGUED OBJECTS (CELESTRAK)",
                      "\(n(c.total - c.approximate)) ON THEIR PUBLISHED ORBITS"]
         if c.approximate > 0 {
-            parts.append("\(n(c.approximate)) PLACED FROM THE CATALOG: REAL ALTITUDE + TILT, ESTIMATED POSITION")
+            parts.append("\(n(c.approximate)) AT AN ESTIMATED POSITION ON THEIR REAL ORBIT")
         }
-        parts.append("NOT SHOWN: ~1.2M FRAGMENTS 1–10 CM, TOO SMALL TO TRACK (ESA)")
         return parts.joined(separator: "   ·   ")
     }
 
+    /// Second footer line: what isn't to scale, and what isn't there at all.
+    static let scaleStatement = ["DOTS ENLARGED SO YOU CAN SEE THEM",
+                                 "PLANETS IN THEIR TRUE DIRECTION, SHOWN CLOSER",
+                                 "NOT SHOWN: ~1.2M FRAGMENTS 1–10 CM, TOO SMALL TO TRACK (ESA)"].joined(separator: "   ·   ")
+
     private func updateDisplay() {
-        clockLabel.text = utcFormatter.string(from: Date())
+        clockLabel.text = utcFormatter.string(from: simDate).uppercased()
+        osFooter.text = provenance()
         if let census = census {
             statsPanel.update(census: census)
             legendPanel.update(census: census)
@@ -296,6 +340,8 @@ class HUDOverlay: SKScene {
     // MARK: - Visibility
 
     private func updateVisibility() {
+        sceneLabels.alpha = infoDensity == .minimal ? 0 : 1
+        defer { footerScale?.alpha = footerStrip.alpha }
         switch infoDensity {
         case .minimal:
             statsPanel.alpha = 1; focusPanel.alpha = 1; legendPanel.alpha = 0.0
@@ -491,16 +537,18 @@ final class ContextualFocusPanel: SKNode {
 
 // MARK: - ClassificationLegend (bottom-right)
 
-/// Bottom-right legend: color chip + class code + live count, one row per `SatelliteClass`.
+/// Bottom-right legend: color chip + class code + live count, then a plain-English description,
+/// one row per `SatelliteClass`.
 final class ClassificationLegend: SKNode {
 
-    static let panelWidth: CGFloat = 200
+    static let panelWidth: CGFloat = 320
 
     private let panel: GlassPanel
     private var countLabels: [String: SKLabelNode] = [:]
 
     private static let rows = SatelliteClass.legendOrder
-    private static var panelHeight: CGFloat { 30 + CGFloat(rows.count) * 22 + 12 }
+    private static let rowHeight: CGFloat = 46
+    private static var panelHeight: CGFloat { 30 + CGFloat(rows.count) * rowHeight + 4 }
 
     override init() {
         panel = GlassPanel(size: CGSize(width: ClassificationLegend.panelWidth,
@@ -547,7 +595,13 @@ final class ClassificationLegend: SKNode {
             c.addChild(count)
             countLabels[cls.legendCode] = count
 
-            y -= 22
+            for (i, line) in cls.legendDetail.enumerated() {
+                let detail = SKLabelNode.hudLabel(line, size: 9, color: MissionControlTheme.textSec)
+                detail.position = CGPoint(x: 32, y: y - 14 - CGFloat(i) * 12)
+                c.addChild(detail)
+            }
+
+            y -= ClassificationLegend.rowHeight
         }
     }
 
@@ -563,6 +617,129 @@ final class ClassificationLegend: SKNode {
     private func format(_ n: Int) -> String {
         let f = NumberFormatter(); f.numberStyle = .decimal
         return f.string(from: NSNumber(value: n)) ?? "\(n)"
+    }
+}
+
+// MARK: - SceneLabels (pinned to the 3D scene)
+
+/// Names pinned to things in the scene — the ISS, the geostationary belt, the planets — so a viewer
+/// can tell what they're looking at. The view calls `update` every frame from SceneKit's render
+/// thread with a projection that returns nil for points behind the camera or behind Earth.
+final class SceneLabels: SKNode {
+
+    struct Planet { let name: String; let km: Double; let center: SIMD3<Double>; let edge: SIMD3<Double> }
+
+    private let issMarker = SKNode()
+    private let geoMarker = SKNode()
+    private let geoTitle = SKLabelNode.hudLabel("GEOSTATIONARY BELT · 35,786 KM UP", size: 10,
+                                                color: MissionControlTheme.white, weight: .bold)
+    private let geoDetail = SKLabelNode.hudLabel("ONE ORBIT A DAY, SO EACH SATELLITE HANGS OVER ONE SPOT",
+                                                 size: 9, color: MissionControlTheme.textSec)
+    private var geoAngle: Double?
+    private var planetMarkers: [String: (node: SKNode, name: SKLabelNode, detail: SKLabelNode)] = [:]
+
+    override init() {
+        super.init()
+        let gold = SatelliteClass.iss.hudColor
+        let ring = SKShapeNode(circleOfRadius: 11)
+        ring.strokeColor = gold
+        ring.lineWidth = 1.2
+        issMarker.addChild(ring)
+        let issLabel = SKLabelNode.hudLabel("ISS · CREWED", size: 10, color: gold, weight: .bold)
+        issLabel.position = CGPoint(x: 17, y: 0)
+        issMarker.addChild(issLabel)
+
+        let dot = SKShapeNode(circleOfRadius: 3)
+        dot.strokeColor = MissionControlTheme.white
+        geoMarker.addChild(dot)
+        let tick = SKShapeNode(rect: CGRect(x: -0.5, y: 5, width: 1, height: 18))
+        tick.fillColor = MissionControlTheme.white.withAlphaComponent(0.6)
+        tick.strokeColor = .clear
+        geoMarker.addChild(tick)
+        geoTitle.position = CGPoint(x: 0, y: 44)
+        geoDetail.position = CGPoint(x: 0, y: 31)
+        geoMarker.addChild(geoTitle)
+        geoMarker.addChild(geoDetail)
+
+        for node in [issMarker, geoMarker] { node.alpha = 0; addChild(node) }
+    }
+
+    required init?(coder aDecoder: NSCoder) { return nil }
+
+    func update(size: CGSize, earth: CGPoint, iss: SIMD3<Double>?, planets: [Planet],
+                project: (SIMD3<Double>) -> CGPoint?) {
+        let screen = CGRect(origin: .zero, size: size).insetBy(dx: 20, dy: 20)
+
+        let issPoint = iss.flatMap(project).flatMap { screen.contains($0) ? $0 : nil }
+        if let p = issPoint { issMarker.position = p }
+        fade(issMarker, visible: issPoint != nil)
+
+        // The belt: a point on the ring well inside the screen and as far from Earth as possible. Keep
+        // it until it leaves view, then fade out before picking another, so the label never hops.
+        let r = Astro.geostationaryRadiusKm * Astro.sceneUnitsPerKm
+        let safe = CGRect(x: size.width * 0.12, y: size.height * 0.22, width: size.width * 0.76, height: size.height * 0.56)
+        let planetPoints = planets.compactMap { project($0.center) }
+        func onRing(_ a: Double) -> CGPoint? { project(Astro.scene(SIMD3(cos(a), sin(a), 0)) * r) }
+        func usable(_ a: Double) -> CGPoint? {      // inside the safe area and clear of the planets' labels
+            onRing(a).flatMap { p in
+                safe.contains(p) && planetPoints.allSatisfy { hypot($0.x - p.x, $0.y - p.y) > 260 } ? p : nil
+            }
+        }
+        if geoAngle.flatMap(usable) == nil, geoMarker.alpha < 0.05 {
+            geoAngle = stride(from: 0.0, to: 2 * Double.pi, by: Double.pi / 36)
+                .compactMap { a in usable(a).map { (a, hypot($0.x - earth.x, $0.y - earth.y)) } }
+                .max { $0.1 < $1.1 }?.0
+        }
+        if let a = geoAngle, let p = onRing(a) {
+            geoMarker.position = p
+            let align: SKLabelHorizontalAlignmentMode = p.x > size.width / 2 ? .right : .left
+            geoTitle.horizontalAlignmentMode = align
+            geoDetail.horizontalAlignmentMode = align
+        }
+        fade(geoMarker, visible: geoAngle.flatMap(usable) != nil)
+
+        for planet in planets {
+            let m = marker(for: planet.name)
+            guard let c = project(planet.center), screen.contains(c) else { fade(m.node, visible: false); continue }
+            let e = project(planet.edge) ?? c
+            let radius = hypot(e.x - c.x, e.y - c.y)
+            m.detail.text = "\(Self.distance(planet.km)) AWAY · TRUE DIRECTION, SHOWN CLOSER"
+            let textWidth: CGFloat = 290
+            let align: SKLabelHorizontalAlignmentMode
+            if c.x + radius + 12 + textWidth < size.width - 20 {
+                m.node.position = CGPoint(x: c.x + radius + 12, y: c.y); align = .left
+            } else if c.x - radius - 12 - textWidth > 20 {
+                m.node.position = CGPoint(x: c.x - radius - 12, y: c.y); align = .right
+            } else {
+                m.node.position = CGPoint(x: c.x, y: min(c.y + radius + 18, size.height - 40)); align = .center
+            }
+            m.name.horizontalAlignmentMode = align
+            m.detail.horizontalAlignmentMode = align
+            fade(m.node, visible: true)
+        }
+    }
+
+    private func marker(for name: String) -> (node: SKNode, name: SKLabelNode, detail: SKLabelNode) {
+        if let m = planetMarkers[name] { return m }
+        let node = SKNode()
+        let title = SKLabelNode.hudLabel(name.uppercased(), size: 11, color: MissionControlTheme.white, weight: .bold)
+        title.position = CGPoint(x: 0, y: 7)
+        let detail = SKLabelNode.hudLabel("", size: 9, color: MissionControlTheme.textSec)
+        detail.position = CGPoint(x: 0, y: -7)
+        node.addChild(title)
+        node.addChild(detail)
+        node.alpha = 0
+        addChild(node)
+        planetMarkers[name] = (node, title, detail)
+        return (node, title, detail)
+    }
+
+    private func fade(_ node: SKNode, visible: Bool) {
+        node.alpha += ((visible ? 1 : 0) - node.alpha) * 0.12
+    }
+
+    static func distance(_ km: Double) -> String {
+        km >= 1e9 ? String(format: "%.1f BILLION KM", km / 1e9) : String(format: "%.0f MILLION KM", km / 1e6)
     }
 }
 

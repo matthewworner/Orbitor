@@ -252,6 +252,7 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
 
         hudOverlay = HUDOverlay(size: bounds.size)
         hudOverlay?.infoDensity = SettingsController.shared.infoDensity
+        hudOverlay?.timeScale = timeScale
         sceneView.overlaySKScene = hudOverlay
     }
 
@@ -497,6 +498,8 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
 
         if let hud = hudOverlay {
             hud.updateCensus(manager.census)
+            hud.simDate = Date(timeIntervalSince1970: (jd - 2440587.5) * 86400)
+            hud.catalogDate = manager.catalogDate
             if let iss = swarm.iss {
                 let t = iss.telemetry(at: swarm.simSeconds(at: jd))
                 hud.updateCamera(altitude: t.altitudeKm, velocity: t.speedKmS)
@@ -545,6 +548,31 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         cameraNode.simdPosition = SIMD3<Float>(pose.eye)
         cameraNode.simdLook(at: SIMD3<Float>(pose.target), up: SIMD3<Float>(pose.up), localFront: SIMD3(0, 0, -1))
         cameraNode.camera?.fieldOfView = pose.fov
+
+        // Name what's on screen: the ISS, the geostationary belt, the planets.
+        if let hud = hudOverlay {
+            let forward = simd_normalize(pose.target - pose.eye)
+            let right = simd_normalize(simd_cross(forward, pose.up))
+            // The live SCNView projects into its own points (= the HUD's); an offscreen renderer (a
+            // snapshot) projects into its viewport's pixels, so scale those down.
+            let viewport = renderer.currentViewport, size = hud.size
+            let sx = renderer is SCNView ? 1 : size.width / viewport.width
+            let sy = renderer is SCNView ? 1 : size.height / viewport.height
+            func toHUD(_ v: SCNVector3) -> CGPoint { CGPoint(x: v.x * sx, y: v.y * sy) }
+            func project(_ p: SIMD3<Double>) -> CGPoint? {
+                guard simd_dot(p - pose.eye, forward) > 0, !Astro.hiddenByEarth(p, from: pose.eye) else { return nil }
+                return toHUD(renderer.projectPoint(SCNVector3(p.x, p.y, p.z)))
+            }
+            let bodies = planets?.bodies.map { b -> SceneLabels.Planet in
+                let c = SIMD3<Double>(b.node.simdPosition)
+                return SceneLabels.Planet(name: b.node.name ?? "", km: simd_length(Astro.geocentric(b.planet, jd: jd)) * Astro.kmPerAU,
+                                          center: c, edge: c + right * b.framingRadius)
+            } ?? []
+            let earth = toHUD(renderer.projectPoint(SCNVector3(0, 0, 0)))
+            hud.sceneLabels.update(size: hud.size, earth: earth,
+                                   iss: swarm.iss.map { $0.position(at: swarm.simSeconds(at: jd)) },
+                                   planets: bodies, project: project)
+        }
     }
 
     override var hasConfigureSheet: Bool {

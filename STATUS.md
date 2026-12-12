@@ -1,6 +1,11 @@
 # Screensaver - Status
 
 ## Stage
+**2026-12-12:** 1.3.2 is the public, notarised release (GitHub `releases/latest`). It makes the
+screen explain itself (legend descriptions, simulated-time clock + 100× tag,
+ISS / geostationary-belt / planet labels, real version + catalogue age, EST. POSITION, scale footer).
+37/37 tests; checked on full camera-loop frames. See CHANGELOG 2026-12-12.
+
 **Active** (2026-12-05) — render path rebuilt on branch `visual-overhaul` (uncommitted): the whole
 deduped catalog (~18.5k objects) drawn as one GPU-propagated point cloud, a real-time sunlit Earth,
 and a procedural camera loop. Verified frame-by-frame with the new preview harness

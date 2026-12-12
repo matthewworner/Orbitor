@@ -84,6 +84,8 @@ class SatelliteManager {
     /// to know when the GPU upload is stale (the original code only uploaded on the first tick,
     /// so the swarm showed launch-time data forever even after the async fetch refreshed it).
     private(set) var catalogGeneration: UInt64 = 0
+    /// When the catalogue being drawn was downloaded from CelesTrak (nil: only the old bundled TLE files).
+    private(set) var catalogDate: Date?
 
     private weak var bundle: Bundle?
     private let tleFetcher: TLEFetcher
@@ -151,7 +153,7 @@ class SatelliteManager {
     /// shared 2-hour download slot is free.
     private func loadTLEData() {
         let stored = tleFetcher.storedGroups()
-        if stored.isEmpty { loadBundledTLEData() } else { parseTLEData(stored) }
+        if stored.isEmpty { loadBundledTLEData() } else { parseTLEData(stored, downloaded: tleFetcher.storedDate) }
         fetchFreshTLEData()
     }
 
@@ -182,7 +184,7 @@ class SatelliteManager {
         Task {
             do {
                 let freshData = try await tleFetcher.fetchTLEData()
-                parseTLEData(freshData)
+                parseTLEData(freshData, downloaded: Date())
                 #if DEBUG
                 print("✅ SatelliteManager: Updated with \(satellites.count) fresh satellites")
                 #endif
@@ -194,7 +196,7 @@ class SatelliteManager {
         }
     }
 
-    private func parseTLEData(_ data: [String: String]) {
+    private func parseTLEData(_ data: [String: String], downloaded: Date?) {
         // ponytail: original called satellites.removeAll() + parseTLEContent (which appends)
         // from a detached Task. Both wrote to `satellites` while the render thread was reading
         // it on every frame — undefined behaviour for a CoW array, with hundreds of chances per
@@ -210,6 +212,7 @@ class SatelliteManager {
         let unique = Self.uniqued(parsed)
         DispatchQueue.main.async { [weak self] in
             self?.satellites = unique
+            self?.catalogDate = downloaded
         }
     }
 
@@ -478,6 +481,19 @@ enum Astro {
 
     /// ECI → SceneKit axes.
     static func scene(_ v: SIMD3<Double>) -> SIMD3<Double> { SIMD3(v.x, v.z, -v.y) }
+
+    static let kmPerAU = 149_597_870.7
+    static let geostationaryRadiusKm = 42_164.0
+
+    /// True when Earth (radius 2 scene units, at the origin) blocks the line of sight from `eye` to `p`.
+    static func hiddenByEarth(_ p: SIMD3<Double>, from eye: SIMD3<Double>) -> Bool {
+        let d = p - eye
+        let length = (d * d).sum().squareRoot()
+        let u = d / length
+        let along = -(eye * u).sum()              // how far along the sight line it passes closest to Earth's centre
+        let closest = eye + u * along
+        return along > 0 && along < length && (closest * closest).sum() < 4
+    }
 
     // MARK: Planets
 

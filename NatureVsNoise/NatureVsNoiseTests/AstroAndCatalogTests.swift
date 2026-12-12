@@ -154,6 +154,27 @@ final class AstroAndCatalogTests: XCTestCase {
         XCTAssertEqual(stored, ["starlink": "OLD STARLINK", "stations": "NEW STATIONS", "cosmos_debris": "NEW DEBRIS"])
     }
 
+    func testStoredDateIsTheNewestDownload() throws {
+        // The HUD's "catalogue updated … ago" comes from this.
+        let dir = try tempDir()
+        let seed = dir.appendingPathComponent("seed.json")
+        try JSONSerialization.data(withJSONObject: ["data": ["a": "x"], "timestamp": 1000.0]).write(to: seed)
+        let fetcher = TLEFetcher(cacheDirectory: dir, seedFile: seed)
+        _ = fetcher.storedGroups()
+        XCTAssertEqual(fetcher.storedDate, Date(timeIntervalSince1970: 1000))
+        try JSONSerialization.data(withJSONObject: ["data": ["b": "y"], "timestamp": 5000.0])
+            .write(to: dir.appendingPathComponent("tle_data.json"))
+        _ = fetcher.storedGroups()
+        XCTAssertEqual(fetcher.storedDate, Date(timeIntervalSince1970: 5000))
+    }
+
+    func testEarthHidesOnlyWhatIsBehindIt() {
+        let eye = SIMD3<Double>(0, 0, 20)
+        XCTAssertTrue(Astro.hiddenByEarth(SIMD3(0, 0, -13), from: eye))    // straight behind Earth
+        XCTAssertFalse(Astro.hiddenByEarth(SIMD3(13, 0, -1), from: eye))   // off to the side
+        XCTAssertFalse(Astro.hiddenByEarth(SIMD3(0, 0, 10), from: eye))    // between the camera and Earth
+    }
+
     func testOneDownloadPerTwoHoursAcrossProcesses() throws {
         let dir = try tempDir()
         let now = Date()

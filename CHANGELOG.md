@@ -2,6 +2,31 @@
 
 All notable changes to Nature vs Noise Screensaver.
 
+## [2026-12-12] - 1.3.2: the screen explains what you are looking at
+
+- **The clock shows the time on screen, not the time now.** The scene runs at 100× real time, so the clock
+  now shows the simulated UTC time ("TIME SHOWN · UTC") next to a `100× SPEED` tag. The old TRACKING
+  pill is gone.
+- **Labels in the scene.** A gold ring and "ISS · CREWED" follow the station. The geostationary belt is
+  labelled ("35,786 km up, one orbit a day, so each satellite hangs over one spot"). Each planet shows
+  its real distance today and "true direction, shown closer". New `SceneLabels` node in
+  `HUDOverlay.swift`; hidden at minimal density.
+- **Real version and catalogue age.** The fake `OS_VERSION / LINK` text under the clock now reads e.g.
+  "v1.3.2 · CATALOGUE: CELESTRAK, UPDATED 1 HOUR AGO" (or "BUNDLED COPY"). The date comes from the
+  stored download's timestamp (`TLEFetcher.storedDate`, `SatelliteManager.catalogDate`).
+- **"APPROX" is now "EST. POSITION"**, in the stats panel and the footer.
+- **Second footer line says what isn't to scale:** dots enlarged so you can see them, planets in their
+  true direction but shown closer, ~1.2M small fragments not shown. The footer is 10 pt (was 9) and the
+  bottom panels moved up to make room.
+- **Fixed in the process:** points projected from an offscreen snapshot come back in pixels, the live
+  view in points. Labels are scaled only for snapshots, so they sit on their objects in both.
+
+
+- **Classification legend explains itself.** Each row now has two plain-English lines under the code: what
+  the group is (e.g. ISS_STATION: "International Space Station, crewed, ~420 km. Its 5 main modules are
+  catalogued separately", which is why it shows 5). The panel is 320 pt wide (was 200) to fit them. The
+  text lives in `SatelliteClass.legendDetail` in `MissionControlTheme.swift`.
+
 ## [2026-12-06] - 1.3.1: licence, security policy, clean audio
 
 - **MIT `LICENSE` and `SECURITY.md` added.** The README already said MIT, but the file was missing, so GitHub

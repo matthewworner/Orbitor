@@ -179,6 +179,22 @@ extension SatelliteClass {
         }
     }
 
+    /// Plain-English lines under each legend row (≤ 46 chars each, so they fit the panel).
+    var legendDetail: [String] {
+        switch self {
+        case .iss:             return ["International Space Station, crewed, ~420 km.",
+                                       "Its 5 main modules are catalogued separately."]
+        case .starlink:        return ["SpaceX internet satellites, about 550 km up.",
+                                       "More than half of all working satellites."]
+        case .notable:         return ["GPS, Hubble, China's Tiangong station, and",
+                                       "weather and Earth-watching satellites."]
+        case .activeSatellite: return ["Every other working satellite: phones, TV,",
+                                       "internet, navigation, science, defence."]
+        case .debris:          return ["Dead satellites, spent rocket stages, and",
+                                       "fragments from collisions and explosions."]
+        }
+    }
+
     /// Stable ordering for the legend (most notable first).
     static var legendOrder: [SatelliteClass] {
         [.iss, .starlink, .notable(""), .activeSatellite, .debris]
