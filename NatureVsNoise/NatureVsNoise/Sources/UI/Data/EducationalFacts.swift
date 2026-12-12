@@ -57,7 +57,7 @@ struct EducationalFacts {
             duration: 8
         ),
         EducationalFact(
-            text: "The International Space Station orbits at 408 km - within LEO",
+            text: "The International Space Station orbits ~410–425 km up, within LEO",
             category: .orbitalMechanics,
             duration: 8
         ),
@@ -112,7 +112,7 @@ struct EducationalFacts {
             duration: 8
         ),
         EducationalFact(
-            text: "ClearSpace-1 (2026) will test active debris removal",
+            text: "ESA's ClearSpace-1 mission is designed to capture and deorbit a derelict stage",
             category: .spaceDebris,
             duration: 8
         ),
@@ -127,7 +127,7 @@ struct EducationalFacts {
     
     static let satelliteFacts: [EducationalFact] = [
         EducationalFact(
-            text: "There are ~11,000 active satellites orbiting Earth",
+            text: "Active satellites in orbit have multiplied more than fivefold since 2019",
             category: .satellites,
             duration: 8
         ),
@@ -167,7 +167,7 @@ struct EducationalFacts {
             duration: 8
         ),
         EducationalFact(
-            text: "Spy satellites can read license plates from orbit",
+            text: "Commercial Earth-imaging satellites resolve details down to ~30 cm from orbit",
             category: .satellites,
             duration: 8
         ),
@@ -227,7 +227,7 @@ struct EducationalFacts {
             duration: 8
         ),
         EducationalFact(
-            text: "As of 2025, over 7,000 Starlink satellites have been launched",
+            text: "Over 10,000 Starlink satellites have been launched since 2019",
             category: .history,
             duration: 8
         )
@@ -262,7 +262,7 @@ struct EducationalFacts {
             duration: 8
         ),
         EducationalFact(
-            text: "The ISS orbits at 408 km above Earth",
+            text: "The ISS orbits ~410–425 km up, boosted periodically to counter drag",
             category: .ISS,
             duration: 8
         ),
@@ -282,7 +282,7 @@ struct EducationalFacts {
     
     static let starlinkFacts: [EducationalFact] = [
         EducationalFact(
-            text: "One Starlink launch adds 60 satellites to orbit",
+            text: "A Falcon 9 launch typically deploys 20–28 Starlink satellites at a time",
             category: .starlink,
             duration: 8
         ),
@@ -312,12 +312,12 @@ struct EducationalFacts {
             duration: 8
         ),
         EducationalFact(
-            text: "Starlink has over 4 million subscribers worldwide",
+            text: "Low-orbit internet cuts latency to ~25–50 ms vs ~600 ms from GEO",
             category: .starlink,
             duration: 8
         ),
         EducationalFact(
-            text: "SpaceX has permission for 12,000 Starlink satellites",
+            text: "Starlink accounts for more than half of all working satellites in orbit",
             category: .starlink,
             duration: 8
         )

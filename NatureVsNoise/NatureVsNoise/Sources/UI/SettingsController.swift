@@ -9,10 +9,12 @@ class SettingsController: NSObject {
     // MARK: - Properties
     
     static let shared = SettingsController()
-    // Read the bundle ID at runtime so the configure sheet always agrees with Info.plist's
-    // PRODUCT_BUNDLE_IDENTIFIER. Hardcoding a different string here was silently writing the
-    // user's settings to a phantom defaults namespace the running screensaver never read.
-    private var bundleId: String { Bundle.main.bundleIdentifier ?? "com.naturevsnoise.screensaver" }
+    static let didChangeNotification = Notification.Name("com.naturevsnoise.settingsChanged")
+
+    /// Read this `.saver` bundle's identifier (NOT `Bundle.main`, which is `legacyScreenSaver` or
+    /// System Settings when hosted) so the configure sheet and running saver share one defaults domain.
+    private var saverBundle: Bundle { Bundle(for: SettingsController.self) }
+    private var bundleId: String { saverBundle.bundleIdentifier ?? "com.naturevsnoise.screensaver" }
     
     // Settings Keys
     // Only settings the saver actually reads. (Render Quality, Satellite Count, Educational Facts and
@@ -29,6 +31,9 @@ class SettingsController: NSObject {
     
     override init() {
         super.init()
+        if let saverDefaults = defaults {
+            FeatureFlags.defaults = saverDefaults
+        }
         registerDefaults()
     }
     
@@ -103,8 +108,8 @@ class SettingsController: NSObject {
 
         // === AUDIO ===
         addSectionHeader("AUDIO")
-        addToggle("Ambient Audio", FeatureFlags.enableAudio, #selector(toggleAudio(_:)))
-        let audioInfo = createLabel(text: "Requires audio files bundled in the saver", fontSize: 10, bold: false)
+        addToggle("Saturn Radio Audio", FeatureFlags.enableAudio, #selector(toggleAudio(_:)))
+        let audioInfo = createLabel(text: "NASA/JPL Cassini recording — fades in when Saturn rises", fontSize: 10, bold: false)
         audioInfo.textColor = .tertiaryLabelColor
         addRow(audioInfo, height: 14, gap: 18)
 
@@ -134,14 +139,17 @@ class SettingsController: NSObject {
     
     @objc private func toggleStarfield(_ sender: NSButton) {
         FeatureFlags.enableStarfield = (sender.state == .on)
+        notifyChanged()
     }
     
     @objc private func toggleTrails(_ sender: NSButton) {
         FeatureFlags.showTrails = (sender.state == .on)
+        notifyChanged()
     }
     
     @objc private func toggleAudio(_ sender: NSButton) {
         FeatureFlags.enableAudio = (sender.state == .on)
+        notifyChanged()
     }
     
     @objc private func applyPreset(_ sender: NSSegmentedControl) {
@@ -155,6 +163,7 @@ class SettingsController: NSObject {
             FeatureFlags.enableStarfield = true
             FeatureFlags.enableAudio = false
         }
+        notifyChanged()
         // Reload the sheet so toggles reflect the applied preset.
         if let window = sender.window {
             window.contentView = makeConfigureSheet().contentView
@@ -164,16 +173,22 @@ class SettingsController: NSObject {
     @objc private func changeInfoDensity(_ sender: NSSegmentedControl) {
         defaults?.set(sender.selectedSegment, forKey: Keys.infoDensity)
         defaults?.synchronize()
+        notifyChanged()
     }
     
     @objc private func closeSheet(_ sender: NSButton) {
+        notifyChanged()
         sender.window?.sheetParent?.endSheet(sender.window!)
+    }
+
+    private func notifyChanged() {
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
     }
     
     // MARK: - Helpers
 
     private var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
+        (saverBundle.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
     }
 
     private func createLabel(text: String, fontSize: CGFloat, bold: Bool) -> NSTextField {

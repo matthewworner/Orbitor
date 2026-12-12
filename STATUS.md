@@ -1,6 +1,15 @@
 # Screensaver - Status
 
 ## Stage
+**2026-12-13:** 1.3.3 is the public, notarised release (GitHub `releases/latest`, 30 MB universal).
+Adds the Moon at its real bearing, phase (+ Earthshine), and tidally-locked near side; fixes
+thread-safe `SceneLabels` with full HUD-panel exclusion & contrast pills, bottom gradient scrim,
+centered ticker, clarified `StatsPanel` & legend labels, honest opening title card, live-applying
+`SettingsController` (`Bundle(for:)` + `ScreenSaverDefaults`), working `FactOverlay` + refreshed
+facts, working Saturn radio audio, and real Retina System Settings thumbnail while dropping 8.1 MB
+of unused textures. 39/39 tests; checked across 1280×800, 1440×900, and 1920×1080 frames. See
+CHANGELOG 2026-12-13.
+
 **2026-12-12:** 1.3.2 is the public, notarised release (GitHub `releases/latest`). It makes the
 screen explain itself (legend descriptions, simulated-time clock + 100× tag,
 ISS / geostationary-belt / planet labels, real version + catalogue age, EST. POSITION, scale footer).

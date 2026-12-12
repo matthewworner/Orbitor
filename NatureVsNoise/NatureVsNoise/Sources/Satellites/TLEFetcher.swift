@@ -98,12 +98,15 @@ class TLEFetcher {
     func storedGroups() -> [String: String] {
         let seed = seedFile.flatMap(Self.stored(in:))
         let cached = Self.stored(in: cacheDirectory.appendingPathComponent("tle_data.json"))
+        isUsingBundledOnly = (cached == nil)
         storedDate = [seed?.date, cached?.date].compactMap { $0 }.max()
         return (seed?.groups ?? [:]).merging(cached?.groups ?? [:]) { _, newer in newer }
     }
 
     /// When the newest catalogue `storedGroups()` found was downloaded.
     private(set) var storedDate: Date?
+    /// True when no live cache exists yet and the saver is running purely off the bundled snapshot.
+    private(set) var isUsingBundledOnly: Bool = true
 
     private static func stored(in file: URL) -> (groups: [String: String], date: Date?)? {
         guard let data = try? Data(contentsOf: file),
@@ -386,6 +389,7 @@ class TLEFetcher {
         do {
             let jsonData = try JSONSerialization.data(withJSONObject: cacheData, options: .prettyPrinted)
             try jsonData.write(to: cacheFile)
+            isUsingBundledOnly = false
             #if DEBUG
             print("💾 TLEFetcher: Cache saved (\(jsonData.count / 1024) KB)")
             #endif

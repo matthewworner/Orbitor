@@ -37,7 +37,7 @@ struct NotableSatellites {
             noradId: "50463",
             type: .telescope,
             country: "International",
-            description: "James Webb Space Telescope - newest旗舰",
+            description: "James Webb Space Telescope - infrared flagship",
             emoji: "🕳️"
         ),
         

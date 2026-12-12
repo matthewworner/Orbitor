@@ -52,14 +52,20 @@ struct MissionControlTheme {
 
     // MARK: - Glass / Panel Treatment (Astra HUD)
 
-    /// Frosted glass panel fill (SpriteKit can't blur the live scene, so we use a flat translucent fill)
-    static let glassFill = NSColor(red: 10/255, green: 20/255, blue: 40/255, alpha: 0.65)
-    /// Hairline panel border ~12% white
-    static let glassBorder = NSColor(white: 1.0, alpha: 0.12)
+    /// Frosted glass panel fill (SpriteKit can't blur the live scene, so we use an opaque-enough
+    /// translucent fill that keeps 9 pt descriptions crisp over bright Earth/limb glow)
+    static let glassFill = NSColor(red: 8/255, green: 16/255, blue: 32/255, alpha: 0.78)
+    /// Compact dark pill backdrop behind floating 3D scene labels
+    static let labelScrim = NSColor(red: 5/255, green: 10/255, blue: 20/255, alpha: 0.84)
+    /// Hairline panel border ~14% white
+    static let glassBorder = NSColor(white: 1.0, alpha: 0.14)
     /// Corner-bracket accent (soft cyan @ 30%)
     static let bracketAccent = NSColor(red: 168/255, green: 232/255, blue: 255/255, alpha: 0.3)
     /// Hairline divider between telemetry rows
     static let hairline = NSColor(white: 1.0, alpha: 0.15)
+    /// Subtle status tints for ACTIVE / DEBRIS stats columns
+    static let activeStatTint = NSColor(red: 196/255, green: 242/255, blue: 255/255, alpha: 1.0)
+    static let debrisStatTint = NSColor(red: 255/255, green: 148/255, blue: 148/255, alpha: 1.0)
     
     // MARK: - Accent Colors
 
@@ -102,9 +108,12 @@ struct MissionControlTheme {
     static var primarySoftColor: SKColor { primarySoft }
     static var natureBlueColor: SKColor { natureBlue }
     static var glassFillColor: SKColor { glassFill }
+    static var labelScrimColor: SKColor { labelScrim }
     static var glassBorderColor: SKColor { glassBorder }
     static var bracketColor: SKColor { bracketAccent }
     static var hairlineColor: SKColor { hairline }
+    static var activeStatColor: SKColor { activeStatTint }
+    static var debrisStatColor: SKColor { debrisStatTint }
 
     // MARK: - Fonts (JetBrains Mono, bundled — SF Mono fallback)
 
@@ -168,14 +177,14 @@ extension SatelliteClass {
         }
     }
 
-    /// Short uppercase code shown in the classification legend.
+    /// Clear uppercase label shown in the classification legend.
     var legendCode: String {
         switch self {
-        case .iss:             return "ISS_STATION"
+        case .iss:             return "ISS"
         case .starlink:        return "STARLINK"
-        case .notable:         return "NOTABLE_INT"
-        case .activeSatellite: return "ACTIVE_COMMS"
-        case .debris:          return "DEBRIS_HAZARD"
+        case .notable:         return "NOTABLE"
+        case .activeSatellite: return "OTHER ACTIVE"
+        case .debris:          return "DEBRIS"
         }
     }
 

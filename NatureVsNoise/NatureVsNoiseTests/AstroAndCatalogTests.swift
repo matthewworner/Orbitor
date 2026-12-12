@@ -81,6 +81,35 @@ final class AstroAndCatalogTests: XCTestCase {
         }
     }
 
+    func testMoonPhasesAndDistance() {
+        func moonElong(_ jd: Double) -> (deg: Double, km: Double) {
+            let m = Astro.moonGeocentricKm(jd: jd)
+            let km = simd_length(m)
+            let deg = acos(max(-1, min(1, simd_dot(m / km, Astro.sunDirectionECI(jd: jd))))) * 180 / .pi
+            return (deg, km)
+        }
+        // Full Moon 2026-01-03 10:03 UTC (near perigee) & 2026-12-24 01:28 UTC
+        let fullJan = moonElong(Astro.julianDate(Date(timeIntervalSince1970: 1767434580)))
+        XCTAssertGreaterThan(fullJan.deg, 173)
+        XCTAssertLessThan(fullJan.km, 370_000)
+
+        let fullDec = moonElong(Astro.julianDate(Date(timeIntervalSince1970: 1798075680)))
+        XCTAssertGreaterThan(fullDec.deg, 173)
+        XCTAssertLessThan(fullDec.km, 366_000)
+
+        // New Moon 2026-12-09 00:52 UTC (near apogee)
+        let newDec = moonElong(Astro.julianDate(Date(timeIntervalSince1970: 1796777520)))
+        XCTAssertLessThan(newDec.deg, 7)
+        XCTAssertGreaterThan(newDec.km, 398_000)
+
+        // Across a full year, distance stays within real perigee–apogee bounds
+        for jd in stride(from: 2461041.5, to: 2461406.5, by: 2.0) {
+            let km = simd_length(Astro.moonGeocentricKm(jd: jd))
+            XCTAssertGreaterThan(km, 354_000)
+            XCTAssertLessThan(km, 410_000)
+        }
+    }
+
     // MARK: Orbits
 
     func testISSLikeOrbitAltitudeSpeedAndPeriod() throws {
@@ -161,10 +190,12 @@ final class AstroAndCatalogTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: ["data": ["a": "x"], "timestamp": 1000.0]).write(to: seed)
         let fetcher = TLEFetcher(cacheDirectory: dir, seedFile: seed)
         _ = fetcher.storedGroups()
+        XCTAssertTrue(fetcher.isUsingBundledOnly)
         XCTAssertEqual(fetcher.storedDate, Date(timeIntervalSince1970: 1000))
         try JSONSerialization.data(withJSONObject: ["data": ["b": "y"], "timestamp": 5000.0])
             .write(to: dir.appendingPathComponent("tle_data.json"))
         _ = fetcher.storedGroups()
+        XCTAssertFalse(fetcher.isUsingBundledOnly)
         XCTAssertEqual(fetcher.storedDate, Date(timeIntervalSince1970: 5000))
     }
 
@@ -222,5 +253,15 @@ final class AstroAndCatalogTests: XCTestCase {
         XCTAssertFalse(NotableSatellitePatterns.isISS(name: "SWISSCUBE"))
         XCTAssertFalse(NotableSatellitePatterns.isISS(name: "AISSAT 4"))
         XCTAssertFalse(NotableSatellitePatterns.isISS(name: "OUTPOST MISSION 2"))
+    }
+
+    func testDebrisPrecedenceAndCommercialHubbleExclusion() {
+        XCTAssertEqual(SatelliteClassifier.classify(name: "STARLINK-1234 DEB", isDebris: true, country: "US"), .debris)
+        XCTAssertEqual(SatelliteClassifier.classify(name: "HST", isDebris: false, country: "US"), .notable("Hubble Space Telescope"))
+        XCTAssertEqual(SatelliteClassifier.classify(name: "HUBBLE SPACE TELESCOPE", isDebris: false, country: "US"), .notable("Hubble Space Telescope"))
+        XCTAssertEqual(SatelliteClassifier.classify(name: "HUBBLE 6", isDebris: false, country: "US"), .activeSatellite)
+        XCTAssertEqual(SatelliteClassifier.classify(name: "LEMUR-2-HUBBLE-4", isDebris: false, country: "US"), .activeSatellite)
+        XCTAssertEqual(SatelliteClassifier.classify(name: "SUOMI NPP", isDebris: false, country: "US"), .notable("Weather Satellite"))
+        XCTAssertEqual(SatelliteClassifier.classify(name: "SUOMI-100", isDebris: false, country: "FI"), .activeSatellite)
     }
 }

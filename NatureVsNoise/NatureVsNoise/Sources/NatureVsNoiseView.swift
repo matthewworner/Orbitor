@@ -10,6 +10,7 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
     private var scene: SCNScene!
     private var cameraNode: SCNNode!
     private var earthNode: SCNNode?
+    private var starfieldNode: SCNNode?
     private var sunNode: SCNNode!
     private var sunLightNode: SCNNode!
     private var satelliteManager: SatelliteManager!
@@ -18,6 +19,11 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
     private var planets: Planets?
     private var featuredLoop = Int.min
     private var featured: Planets.Body?
+    private var settingsObserver: NSObjectProtocol?
+
+    // Shared between render thread and main thread for audio + featured planet coordination
+    private let stateLock = NSLock()
+    private var activePlanetriseName: String?
 
     /// Materials whose shaders need the Sun direction every frame (Earth, atmosphere).
     private var sunAwareMaterials: [SCNMaterial] = []
@@ -106,8 +112,18 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
             }
         }
 
-        // Update SCNView frame
+        // Update SCNView frame and attach/detach HUD if resizing between thumbnail and full-screen
         sceneView?.frame = bounds
+        if setupComplete {
+            syncHUDForCurrentBounds()
+        }
+    }
+
+    deinit {
+        if let observer = settingsObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        audioController?.stop()
     }
 
     override func startAnimation() {
@@ -115,11 +131,13 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         // Mirror what stopAnimation() tears down so the System Settings preview (and wallpaper
         // host) can stop/start the saver on the same view instance without leaving it as a
         // frozen frame: delegate gone → no per-tick updates; isPlaying=false → SceneKit pauses;
-        // HUD timer/SatManager timer gone → no overlay or network. Restore all four.
+        // HUD timer/SatManager timer gone → no overlay or network. Restore all of them.
         sceneView?.delegate = self
         sceneView?.isPlaying = true
         hudOverlay?.startUpdateTimer()
         satelliteManager?.resumeUpdates()
+        applySettings()
+        audioController?.start()
     }
 
     override func stopAnimation() {
@@ -127,8 +145,9 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         sceneView?.isPlaying = false
         sceneView?.delegate = nil
 
-        // Stop HUD update timer
+        // Stop HUD update timer and audio engine
         hudOverlay?.stopUpdateTimer()
+        audioController?.stop()
 
         // Pause the hourly TLE fetch — keeps the saver from doing background network + parse
         // work the user believes is off, and avoids racing the (idle) render loop.
@@ -199,6 +218,8 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         }
 
         setupStartTime = Date().timeIntervalSince1970
+        // Bind FeatureFlags to ScreenSaverDefaults before reading any settings
+        _ = SettingsController.shared
         FeatureFlags.initializeDefaults()
 
         logToFile("=== SCREENSAVER INIT START ===")
@@ -227,7 +248,8 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         let planets = Planets(bundle: Bundle(for: type(of: self)))
         scene.rootNode.addChildNode(planets.node)
         self.planets = planets
-        if FeatureFlags.enableStarfield { addStarfield() }
+        addStarfield()
+        starfieldNode?.isHidden = !FeatureFlags.enableStarfield
 
         satelliteManager = SatelliteManager(bundle: Bundle(for: type(of: self)))
         scene.rootNode.addChildNode(swarm.node)
@@ -240,20 +262,63 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         renderer(sceneView, updateAtTime: CACurrentMediaTime())
         sceneView.isPlaying = true
 
-        if FeatureFlags.enableAudio {   // missing layer files are skipped by AudioController
-            audioController = AudioController()
-            logToFile("🔊 Audio enabled and initialized")
-        }
-
         setupComplete = true
         logDiagnostics("SETUP_COMPLETE", details: [
             "duration": String(format: "%.3f", Date().timeIntervalSince1970 - setupStartTime)
         ])
 
-        hudOverlay = HUDOverlay(size: bounds.size)
+        syncHUDForCurrentBounds()
+        applySettings()
+
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: SettingsController.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.applySettings()
+        }
+    }
+
+    /// Only attach the full HUD when not inside System Settings' tiny preview tile.
+    private func syncHUDForCurrentBounds() {
+        let shouldShowHUD = !isPreview && bounds.width >= 800 && bounds.height >= 500
+        if shouldShowHUD {
+            if hudOverlay == nil {
+                let hud = HUDOverlay(size: bounds.size)
+                hud.infoDensity = SettingsController.shared.infoDensity
+                hud.timeScale = timeScale
+                stateLock.lock()
+                hudOverlay = hud
+                stateLock.unlock()
+                sceneView?.overlaySKScene = hud
+            }
+        } else if let existing = hudOverlay {
+            stateLock.lock()
+            hudOverlay = nil
+            stateLock.unlock()
+            existing.stopUpdateTimer()
+            sceneView?.overlaySKScene = nil
+        }
+    }
+
+    /// Live-apply all Screen Saver Options without requiring a process restart.
+    private func applySettings() {
+        guard setupComplete else { return }
         hudOverlay?.infoDensity = SettingsController.shared.infoDensity
-        hudOverlay?.timeScale = timeScale
-        sceneView.overlaySKScene = hudOverlay
+        starfieldNode?.isHidden = !FeatureFlags.enableStarfield
+        swarm.node.childNode(withName: "ISS_Orbit", recursively: false)?.isHidden = !FeatureFlags.showTrails
+
+        if FeatureFlags.enableAudio {
+            if audioController == nil {
+                audioController = AudioController()
+                logToFile("🔊 Audio enabled and initialized")
+            } else {
+                audioController?.start()
+            }
+        } else {
+            audioController?.stop()
+            audioController = nil
+        }
     }
 
     // MARK: - Camera
@@ -451,6 +516,7 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         starContainer.name = "Starfield"
         starContainer.addParticleSystem(stars)
         scene.rootNode.addChildNode(starContainer)
+        starfieldNode = starContainer
     }
 
     /// White radial falloff; `falloff` gives alpha at evenly spaced radii from centre to edge.
@@ -494,12 +560,16 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
             logToFile("Swarm rebuilt: \(swarm.renderedCount) objects")
         }
 
-        audioController?.update(cameraPosition: cameraNode.position, targetNode: earthNode)
+        stateLock.lock()
+        let activePlanet = activePlanetriseName
+        stateLock.unlock()
+        audioController?.update(activePlanetName: activePlanet)
 
         if let hud = hudOverlay {
             hud.updateCensus(manager.census)
             hud.simDate = Date(timeIntervalSince1970: (jd - 2440587.5) * 86400)
             hud.catalogDate = manager.catalogDate
+            hud.isUsingBundledCatalog = manager.isUsingBundledCatalog
             if let iss = swarm.iss {
                 let t = iss.telemetry(at: swarm.simSeconds(at: jd))
                 hud.updateCamera(altitude: t.altitudeKm, velocity: t.speedKmS)
@@ -549,13 +619,26 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         cameraNode.simdLook(at: SIMD3<Float>(pose.target), up: SIMD3<Float>(pose.up), localFront: SIMD3(0, 0, -1))
         cameraNode.camera?.fieldOfView = pose.fov
 
-        // Name what's on screen: the ISS, the geostationary belt, the planets.
-        if let hud = hudOverlay {
+        // Track when the planetrise shot (shot index 2) is framing the featured world for audio fade-in
+        let shotIndex = Int(t / CameraDirector.shotLength) % CameraDirector.shots.count
+        let planetInShot = (shotIndex == 2) ? featured?.node.name : nil
+        stateLock.lock()
+        activePlanetriseName = planetInShot
+        stateLock.unlock()
+
+        // Project 3D targets into pure 2D coordinates here, then hand off to SpriteKit on main.
+        stateLock.lock()
+        let currentHUD = hudOverlay
+        stateLock.unlock()
+        if let hud = currentHUD {
+            let size = hud.threadSafeSize
+            let viewport = renderer.currentViewport
+            guard size.width > 1, size.height > 1, viewport.width > 1, viewport.height > 1 else { return }
+
             let forward = simd_normalize(pose.target - pose.eye)
             let right = simd_normalize(simd_cross(forward, pose.up))
             // The live SCNView projects into its own points (= the HUD's); an offscreen renderer (a
             // snapshot) projects into its viewport's pixels, so scale those down.
-            let viewport = renderer.currentViewport, size = hud.size
             let sx = renderer is SCNView ? 1 : size.width / viewport.width
             let sy = renderer is SCNView ? 1 : size.height / viewport.height
             func toHUD(_ v: SCNVector3) -> CGPoint { CGPoint(x: v.x * sx, y: v.y * sy) }
@@ -563,15 +646,46 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
                 guard simd_dot(p - pose.eye, forward) > 0, !Astro.hiddenByEarth(p, from: pose.eye) else { return nil }
                 return toHUD(renderer.projectPoint(SCNVector3(p.x, p.y, p.z)))
             }
-            let bodies = planets?.bodies.map { b -> SceneLabels.Planet in
-                let c = SIMD3<Double>(b.node.simdPosition)
-                return SceneLabels.Planet(name: b.node.name ?? "", km: simd_length(Astro.geocentric(b.planet, jd: jd)) * Astro.kmPerAU,
-                                          center: c, edge: c + right * b.framingRadius)
+
+            let screenRect = CGRect(origin: .zero, size: size)
+            let geoRadius = Astro.geostationaryRadiusKm * Astro.sceneUnitsPerKm
+            var geoSamples: [SceneLabels.Frame.RingSample] = []
+            var visibleGeoCount = 0
+            for a in stride(from: 0.0, to: 2 * Double.pi, by: Double.pi / 36) {
+                if let p = project(Astro.scene(SIMD3(cos(a), sin(a), 0)) * geoRadius) {
+                    geoSamples.append(.init(angle: a, point: p))
+                    if screenRect.contains(p) { visibleGeoCount += 1 }
+                }
+            }
+            // Hide the GEO belt callout during tight telephoto planetrise shots where the ring
+            // doesn't read as a continuous belt across the sky.
+            let showGeoBelt = pose.fov >= 32 && visibleGeoCount >= 4
+
+            let planetSamples = planets?.bodies.compactMap { b -> SceneLabels.Frame.PlanetSample? in
+                let c3 = SIMD3<Double>(b.node.simdPosition)
+                guard let c2 = project(c3) else { return nil }
+                let e2 = project(c3 + right * b.framingRadius) ?? c2
+                let radius = hypot(e2.x - c2.x, e2.y - c2.y)
+                let dist = SceneLabels.distance(b.distanceKm(at: jd))
+                return SceneLabels.Frame.PlanetSample(
+                    name: b.node.name ?? "",
+                    distanceText: "\(dist) AWAY · TRUE DIRECTION, SHOWN CLOSER",
+                    center: c2,
+                    radius: radius
+                )
             } ?? []
+
+            let issPoint = swarm.iss.flatMap { project($0.position(at: swarm.simSeconds(at: jd))) }
             let earth = toHUD(renderer.projectPoint(SCNVector3(0, 0, 0)))
-            hud.sceneLabels.update(size: hud.size, earth: earth,
-                                   iss: swarm.iss.map { $0.position(at: swarm.simSeconds(at: jd)) },
-                                   planets: bodies, project: project)
+
+            hud.submitSceneLabels(SceneLabels.Frame(
+                size: size,
+                earth: earth,
+                iss: issPoint,
+                geoSamples: geoSamples,
+                showGeoBelt: showGeoBelt,
+                planets: planetSamples
+            ))
         }
     }
 

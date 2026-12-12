@@ -2,9 +2,14 @@
 
 All notable changes to Nature vs Noise Screensaver.
 
-## Unreleased
+## [2026-12-13] - 1.3.3: the Moon, sharper HUD, zero label collisions
 
-- The rotating ticker says "EST. POSITION" too (1.3.2 still says "APPROX" there).
+- **The Moon is in the sky** at its real geocentric bearing, distance (~360–406k km), lunar phase with subtle Earthshine, and tidally-locked near-side orientation (`Astro.moonGeocentricKm`, `moon_2k.jpg`), and joins the planetrise rotation.
+- **Thread-safe `SceneLabels` + zero HUD collisions:** 3D→2D projections build a value-type frame on the render thread and apply to SpriteKit on the main thread (eliminating 60 fps text re-rasterisation). Labels exclude all 4 corner HUD panels and the bottom band on 1280×800 and 1440×900 screens, hide the geostationary belt callout in tight telephoto planetrise shots, auto-flip `ISS · CREWED` near the right edge, avoid planet-to-planet overlaps, and sit on dark contrast pills.
+- **Contrast & hierarchy polish:** added a bottom gradient scrim behind the footer/ticker, bumped `GlassPanel` fill opacity (`0.65 → 0.78`), dynamically centered `AmbientTicker` within the gap between bottom panels, visually separated `ACTIVE` + `DEBRIS` from `EST. POSITION` in `StatsPanel` with a vertical hairline and subtle colour tints, and replaced internal snake_case HUD codes (`ISS`, `NOTABLE`, `OTHER ACTIVE`, `DEBRIS`, `TRACKED OBJECTS`, `TRACKING · ISS` with gold ring icon).
+- **Honest opening title card:** replaced the 4 s fake boot log (`23,418`, `SGP4`, `Global Relay Network`, resetting `0%` progress bar) with a 1.8 s title card.
+- **Settings, preview, Educational mode & audio fixes:** `SettingsController` now reads `Bundle(for:)` instead of `Bundle.main`, binds `FeatureFlags` to `ScreenSaverDefaults`, and live-applies changes without restarting `legacyScreenSaver`. Full HUD is hidden inside System Settings' tiny preview tile. Fixed `FactOverlay` repeating timer & multiline wrapping and refreshed stale facts in `EducationalFacts`. Fixed `AudioController` so Saturn's NASA/JPL Cassini radio audio actually fades in when Saturn rises and stops cleanly in `stopAnimation()`.
+- **Smaller, cleaner bundle (30 MB zip, down from 36 MB):** removed 8.1 MB of unused `starfield_8k.jpg` and `sun_8k.jpg`, added `moon_2k.jpg` (1.1 MB) and real Retina `thumbnail.png`/`thumbnail@2x.png`, refreshed `tle_snapshot.json` (2026-12-12), tightened Hubble/Suomi/debris classification, fixed `"BUNDLED SNAPSHOT"` vs live CelesTrak provenance, and updated the rotating ticker to say `EST. POSITION`. Tests: 39/39.
 
 ## [2026-12-12] - 1.3.2: the screen explains what you are looking at
 

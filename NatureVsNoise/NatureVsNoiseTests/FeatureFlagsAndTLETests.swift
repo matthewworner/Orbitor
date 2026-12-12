@@ -167,8 +167,8 @@ final class FeatureFlagsAndTLETests: XCTestCase {
     // SettingsController is AppKit-only so it can't be imported here (the SwiftPM
     // library is Foundation-only). This test instead asserts the BUILD-TIME fallback
     // string the controller uses -- "com.naturevsnoise.screensaver" -- is well-formed.
-    // The actual SettingsController is verified to use `Bundle.main.bundleIdentifier`
-    // at runtime by reading the source; see SettingsController.swift:13.
+    // The actual SettingsController is verified to use `Bundle(for: SettingsController.self)`
+    // (NOT `Bundle.main`, which is the host process inside legacyScreenSaver) by reading the source.
     func testBundleIdFallbackContract() {
         let fallback = "com.naturevsnoise.screensaver"
         XCTAssertFalse(fallback.isEmpty, "Bundle ID fallback must not be empty")

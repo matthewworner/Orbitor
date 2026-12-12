@@ -86,6 +86,8 @@ class SatelliteManager {
     private(set) var catalogGeneration: UInt64 = 0
     /// When the catalogue being drawn was downloaded from CelesTrak (nil: only the old bundled TLE files).
     private(set) var catalogDate: Date?
+    /// True while running purely on the bundled snapshot (no live CelesTrak cache written yet).
+    private(set) var isUsingBundledCatalog: Bool = true
 
     private weak var bundle: Bundle?
     private let tleFetcher: TLEFetcher
@@ -153,7 +155,9 @@ class SatelliteManager {
     /// shared 2-hour download slot is free.
     private func loadTLEData() {
         let stored = tleFetcher.storedGroups()
-        if stored.isEmpty { loadBundledTLEData() } else { parseTLEData(stored, downloaded: tleFetcher.storedDate) }
+        if stored.isEmpty { loadBundledTLEData() } else {
+            parseTLEData(stored, downloaded: tleFetcher.storedDate, bundledOnly: tleFetcher.isUsingBundledOnly)
+        }
         fetchFreshTLEData()
     }
 
@@ -184,7 +188,7 @@ class SatelliteManager {
         Task {
             do {
                 let freshData = try await tleFetcher.fetchTLEData()
-                parseTLEData(freshData, downloaded: Date())
+                parseTLEData(freshData, downloaded: Date(), bundledOnly: false)
                 #if DEBUG
                 print("✅ SatelliteManager: Updated with \(satellites.count) fresh satellites")
                 #endif
@@ -196,7 +200,7 @@ class SatelliteManager {
         }
     }
 
-    private func parseTLEData(_ data: [String: String], downloaded: Date?) {
+    private func parseTLEData(_ data: [String: String], downloaded: Date?, bundledOnly: Bool) {
         // ponytail: original called satellites.removeAll() + parseTLEContent (which appends)
         // from a detached Task. Both wrote to `satellites` while the render thread was reading
         // it on every frame — undefined behaviour for a CoW array, with hundreds of chances per
@@ -213,6 +217,7 @@ class SatelliteManager {
         DispatchQueue.main.async { [weak self] in
             self?.satellites = unique
             self?.catalogDate = downloaded
+            self?.isUsingBundledCatalog = bundledOnly
         }
     }
 
@@ -548,6 +553,26 @@ enum Astro {
     /// Earth → planet in AU, ECI axes.
     static func geocentric(_ planet: Planet, jd: Double) -> SIMD3<Double> {
         heliocentric(planet, jd: jd) - heliocentric(nil, jd: jd)
+    }
+
+    /// Earth → Moon in km, ECI axes (Astronomical Almanac low-precision lunar formula + main
+    /// evection/variation terms; ~0.1–0.3° in longitude/latitude, accurate phases and perigee/apogee).
+    static func moonGeocentricKm(jd: Double) -> SIMD3<Double> {
+        let n = jd - 2451545.0
+        let rad = Double.pi / 180
+        let L = 218.316 + 13.176396 * n
+        let M = (134.963 + 13.064993 * n) * rad
+        let F = (93.272 + 13.229350 * n) * rad
+        let D = (297.850 + 12.190749 * n) * rad
+        let lambda = (L + 6.289 * sin(M) + 1.274 * sin(2 * D - M) + 0.658 * sin(2 * D)) * rad
+        let beta = (5.128 * sin(F)) * rad
+        let parallax = (0.9508 + 0.0518 * cos(M) + 0.0095 * cos(2 * D - M) + 0.0078 * cos(2 * D)) * rad
+        let r = earthRadiusKm / sin(parallax)
+        let eps = (23.439 - 0.0000004 * n) * rad
+        let xe = r * cos(beta) * cos(lambda)
+        let ye = r * cos(beta) * sin(lambda)
+        let ze = r * sin(beta)
+        return SIMD3(xe, cos(eps) * ye - sin(eps) * ze, sin(eps) * ye + cos(eps) * ze)
     }
 }
 

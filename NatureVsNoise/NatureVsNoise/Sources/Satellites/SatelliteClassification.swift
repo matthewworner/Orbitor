@@ -33,13 +33,13 @@ enum NotableSatellitePatterns {
     
     /// Notable satellite patterns with their classifications
     static let notablePatterns: [(patterns: [String], classification: SatelliteClass)] = [
-        (["HUBBLE", "HST"], .notable("Hubble Space Telescope")),
+        (["HUBBLE SPACE", "HST"], .notable("Hubble Space Telescope")),
         (["TIANHE", "TIANGONG"], .notable("Tiangong Space Station")),
         (["GPS", "NAVSTAR"], .notable("GPS Satellite")),
         (["GOES"], .notable("Weather Satellite")),
         (["LANDSAT"], .notable("Earth Observation")),
         (["SENTINEL"], .notable("ESA Sentinel")),
-        (["SUOMI"], .notable("Weather Satellite")),
+        (["SUOMI NPP"], .notable("Weather Satellite")),
         (["JAMES WEBB", "JWST"], .notable("James Webb Telescope")),
         (["TDRS"], .notable("TDRS Communications")),
         (["TESS"], .notable("TESS Telescope"))
@@ -61,7 +61,9 @@ enum NotableSatellitePatterns {
     static func findNotable(name: String) -> SatelliteClass? {
         let upper = name.uppercased()
         for (patterns, classification) in notablePatterns {
-            if patterns.contains(where: { upper.contains($0) }) {
+            if patterns.contains(where: { pat in
+                pat == "HST" ? (upper == "HST" || upper.hasPrefix("HST ")) : upper.contains(pat)
+            }) {
                 return classification
             }
         }
@@ -74,7 +76,12 @@ struct SatelliteClassifier {
     
     /// Classify a satellite based on its properties
     static func classify(name: String, isDebris: Bool, country: String) -> SatelliteClass {
-        // Check for ISS first (highest priority)
+        // Check for debris first so breakup fragments of Starlink/notable craft stay debris
+        if isDebris {
+            return .debris
+        }
+
+        // Check for ISS (highest priority among active craft)
         if NotableSatellitePatterns.isISS(name: name) {
             return .iss
         }
@@ -87,11 +94,6 @@ struct SatelliteClassifier {
         // Check for Starlink
         if NotableSatellitePatterns.isStarlink(name: name) {
             return .starlink
-        }
-        
-        // Check for debris
-        if isDebris {
-            return .debris
         }
         
         // Default to active satellite

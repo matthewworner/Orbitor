@@ -1,6 +1,11 @@
 import Foundation
 
 struct FeatureFlags {
+    /// Backing defaults store. Defaults to `.standard` for Foundation-only unit tests;
+    /// bound to `ScreenSaverDefaults(forModuleWithName:)` at runtime by `SettingsController`
+    /// and `NatureVsNoiseView` so System Settings and `legacyScreenSaver` share preferences.
+    static var defaults: UserDefaults = .standard
+
     // User defaults keys
     private static let showLabelsKey = "showLabels"
     private static let maxSatelliteCountKey = "maxSatelliteCount"
@@ -31,58 +36,58 @@ struct FeatureFlags {
 
     // Getters with defaults
     static var showLabels: Bool {
-        get { UserDefaults.standard.bool(forKey: showLabelsKey) }
-        set { UserDefaults.standard.set(newValue, forKey: showLabelsKey) }
+        get { defaults.bool(forKey: showLabelsKey) }
+        set { defaults.set(newValue, forKey: showLabelsKey); defaults.synchronize() }
     }
 
     static var maxSatelliteCount: Int {
-        get { UserDefaults.standard.integer(forKey: maxSatelliteCountKey) }
-        set { UserDefaults.standard.set(newValue, forKey: maxSatelliteCountKey) }
+        get { defaults.integer(forKey: maxSatelliteCountKey) }
+        set { defaults.set(newValue, forKey: maxSatelliteCountKey); defaults.synchronize() }
     }
 
     static var enableStarfield: Bool {
-        get { UserDefaults.standard.bool(forKey: enableStarfieldKey) }
-        set { UserDefaults.standard.set(newValue, forKey: enableStarfieldKey) }
+        get { defaults.bool(forKey: enableStarfieldKey) }
+        set { defaults.set(newValue, forKey: enableStarfieldKey); defaults.synchronize() }
     }
 
     static var enableToySats: Bool {
-        get { UserDefaults.standard.bool(forKey: enableToySatsKey) }
-        set { UserDefaults.standard.set(newValue, forKey: enableToySatsKey) }
+        get { defaults.bool(forKey: enableToySatsKey) }
+        set { defaults.set(newValue, forKey: enableToySatsKey); defaults.synchronize() }
     }
 
     static var showTrails: Bool {
-        get { UserDefaults.standard.bool(forKey: showTrailsKey) }
-        set { UserDefaults.standard.set(newValue, forKey: showTrailsKey) }
+        get { defaults.bool(forKey: showTrailsKey) }
+        set { defaults.set(newValue, forKey: showTrailsKey); defaults.synchronize() }
     }
     
     static var enableAudio: Bool {
-        get { UserDefaults.standard.bool(forKey: enableAudioKey) }
-        set { UserDefaults.standard.set(newValue, forKey: enableAudioKey) }
+        get { defaults.bool(forKey: enableAudioKey) }
+        set { defaults.set(newValue, forKey: enableAudioKey); defaults.synchronize() }
     }
 
     // Initialize with safe defaults if not set
     static func initializeDefaults() {
-        let defaults = UserDefaults.standard
         for (key, value) in safePreset {
             if defaults.object(forKey: key) == nil {
                 defaults.set(value, forKey: key)
             }
         }
+        defaults.synchronize()
     }
 
     // Reset to safe preset
     static func resetToSafePreset() {
-        let defaults = UserDefaults.standard
         for (key, value) in safePreset {
             defaults.set(value, forKey: key)
         }
+        defaults.synchronize()
     }
     
     // Apply full preset
     static func applyFullPreset() {
-        let defaults = UserDefaults.standard
         for (key, value) in fullPreset {
             defaults.set(value, forKey: key)
         }
+        defaults.synchronize()
     }
 }

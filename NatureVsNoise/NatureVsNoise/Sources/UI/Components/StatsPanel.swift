@@ -1,12 +1,11 @@
 import SpriteKit
 
-/// Top-right **telemetry dashboard** (Astra HUD): total tracked objects with an
-/// ACTIVE / DEBRIS / EST. POSITION breakdown (placed from the catalog, no published orbit). Driven by `SatelliteManager.OrbitalCensus`.
-/// (Replaces the old combined stats panel; the altitude/velocity readout now lives
-/// in the bottom-left contextual-focus panel.)
+/// Top-right **telemetry dashboard** (Astra HUD): total tracked objects with
+/// `ACTIVE` + `DEBRIS` (= total) separated by a vertical hairline from `EST. POSITION`
+/// (the overlapping catalog-placed subset with no published TLE).
 class StatsPanel: SKNode {
 
-    static let panelWidth: CGFloat = 232
+    static let panelWidth: CGFloat = 260
     static let panelHeight: CGFloat = 104
 
     private let panel: GlassPanel
@@ -21,9 +20,9 @@ class StatsPanel: SKNode {
         panel = GlassPanel(size: CGSize(width: StatsPanel.panelWidth, height: StatsPanel.panelHeight))
         totalLabel = .hudLabel("0", size: 28, color: MissionControlTheme.primarySoftColor,
                                weight: .bold, hAlign: .right)
-        activeValue = .hudLabel("—", size: 11, color: MissionControlTheme.white)
-        debrisValue = .hudLabel("—", size: 11, color: MissionControlTheme.white)
-        approxValue = .hudLabel("—", size: 11, color: MissionControlTheme.textMut)
+        activeValue = .hudLabel("—", size: 11, color: MissionControlTheme.activeStatColor, weight: .bold)
+        debrisValue = .hudLabel("—", size: 11, color: MissionControlTheme.debrisStatColor, weight: .bold)
+        approxValue = .hudLabel("—", size: 11, color: MissionControlTheme.textSec)
         super.init()
         setupUI()
     }
@@ -41,38 +40,50 @@ class StatsPanel: SKNode {
         addChild(panel)
         let c = panel.content
 
-        let header = SKLabelNode.hudLabel("TOTAL_TRACKED_OBJECTS", size: 9,
+        let header = SKLabelNode.hudLabel("TRACKED OBJECTS", size: 9,
                                           color: MissionControlTheme.textMut, hAlign: .right)
-        header.position = CGPoint(x: w - 12, y: h - 18)
+        header.position = CGPoint(x: w - 14, y: h - 18)
         c.addChild(header)
 
-        totalLabel.position = CGPoint(x: w - 44, y: h - 42)
+        totalLabel.position = CGPoint(x: w - 46, y: h - 42)
         c.addChild(totalLabel)
 
         let objs = SKLabelNode.hudLabel("OBJS", size: 8,
                                         color: MissionControlTheme.primarySoft.withAlphaComponent(0.5),
                                         hAlign: .right)
-        objs.position = CGPoint(x: w - 12, y: h - 36)
+        objs.position = CGPoint(x: w - 14, y: h - 36)
         c.addChild(objs)
 
-        // Divider
-        let div = SKShapeNode(rect: CGRect(x: 12, y: h - 58, width: w - 24, height: 1))
+        // Horizontal divider
+        let div = SKShapeNode(rect: CGRect(x: 14, y: h - 58, width: w - 28, height: 1))
         div.fillColor = MissionControlTheme.hairlineColor
         div.strokeColor = .clear
         c.addChild(div)
 
-        let cols: [(String, SKLabelNode)] = [("ACTIVE", activeValue),
-                                             ("DEBRIS", debrisValue),
-                                             ("EST. POSITION", approxValue)]
-        let colW = (w - 24) / 3
-        for (i, (title, value)) in cols.enumerated() {
-            let x = 12 + CGFloat(i) * colW
+        // Left pair: ACTIVE + DEBRIS (= total)
+        let primaryCols: [(CGFloat, String, SKLabelNode)] = [
+            (14, "ACTIVE", activeValue),
+            (86, "DEBRIS", debrisValue),
+        ]
+        for (x, title, value) in primaryCols {
             let t = SKLabelNode.hudLabel(title, size: 8, color: MissionControlTheme.textMut)
             t.position = CGPoint(x: x, y: h - 72)
             c.addChild(t)
             value.position = CGPoint(x: x, y: h - 88)
             c.addChild(value)
         }
+
+        // Vertical hairline separating the ACTIVE/DEBRIS split from the EST. POSITION subset
+        let vDiv = SKShapeNode(rect: CGRect(x: 156, y: h - 94, width: 1, height: 28))
+        vDiv.fillColor = MissionControlTheme.hairlineColor
+        vDiv.strokeColor = .clear
+        c.addChild(vDiv)
+
+        let estTitle = SKLabelNode.hudLabel("EST. POSITION", size: 8, color: MissionControlTheme.textMut)
+        estTitle.position = CGPoint(x: 168, y: h - 72)
+        c.addChild(estTitle)
+        approxValue.position = CGPoint(x: 168, y: h - 88)
+        c.addChild(approxValue)
     }
 
     // MARK: - Update
@@ -97,9 +108,13 @@ class StatsPanel: SKNode {
         totalLabel.run(action)
     }
 
-    private func format(_ n: Int) -> String {
+    private static let numberFormatter: NumberFormatter = {
         let f = NumberFormatter()
         f.numberStyle = .decimal
-        return f.string(from: NSNumber(value: n)) ?? "\(n)"
+        return f
+    }()
+
+    private func format(_ n: Int) -> String {
+        Self.numberFormatter.string(from: NSNumber(value: n)) ?? "\(n)"
     }
 }

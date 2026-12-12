@@ -20,8 +20,9 @@ All tokens live in `NatureVsNoise/Sources/UI/Themes/MissionControlTheme.swift`.
 | `natureBlue` | `#7FA8FF` | calm/ambient accent |
 | `secondaryAmber` | `#FFB800` | notable satellites, dossier |
 | `accentMagenta` | `#FF00AA` | ISS / crewed |
-| `glassFill` | `rgba(10,20,40,0.65)` | panel fill |
-| `glassBorder` | `rgba(255,255,255,0.12)` | hairline panel border |
+| `glassFill` | `rgba(8,16,32,0.78)` | panel fill |
+| `labelScrim` | `rgba(5,10,20,0.76)` | pill backing for floating 3D scene labels |
+| `glassBorder` | `rgba(255,255,255,0.14)` | hairline panel border |
 | `bracketAccent` | `rgba(168,232,255,0.30)` | corner brackets |
 | `hairline` | `rgba(255,255,255,0.15)` | row dividers |
 | text primary / secondary / muted | white / 70% / 50% | values / readouts / labels |
@@ -36,11 +37,11 @@ the classification legend and the dossier card accents.
 
 | Class | Color | Legend code | Legend description (`legendDetail`) |
 |---|---|---|---|
-| `.iss` | gold `#FFD700` | `ISS_STATION` | the ISS; its 5 main modules are catalogued separately |
+| `.iss` | gold `#FFD700` | `ISS` | the ISS; its 5 main modules are catalogued separately |
 | `.starlink` | cyan `#00D4FF` | `STARLINK` | SpaceX internet satellites, ~550 km |
-| `.notable` | green `#3CC878` | `NOTABLE_INT` | GPS, Hubble, Tiangong, weather and Earth-observation satellites |
-| `.activeSatellite` | white | `ACTIVE_COMMS` | every other working satellite |
-| `.debris` | red `#DC3C3C` | `DEBRIS_HAZARD` | dead satellites, rocket stages, fragments |
+| `.notable` | green `#3CC878` | `NOTABLE` | GPS, Hubble, Tiangong, weather and Earth-observation satellites |
+| `.activeSatellite` | white | `OTHER ACTIVE` | every other working satellite |
+| `.debris` | red `#DC3C3C` | `DEBRIS` | dead satellites, rocket stages, fragments |
 
 ## Components
 
@@ -53,17 +54,15 @@ file explicitly, so co-locating avoids `.pbxproj` edits.
 |---|---|---|---|
 | `GlassPanel` | `Themes/MissionControlTheme.swift` | (shared) | reusable fill + hairline + corner brackets |
 | Mission cluster | `HUDOverlay.swift` | astra-hud-overlay | title + clock showing the *simulated* UTC time (`simDate`) + `100× SPEED` pill (`timeScale`) + footer: real app version and catalogue age (`provenance()`, from `SatelliteManager.catalogDate`) |
-| `StatsPanel` (telemetry dashboard) | `Components/StatsPanel.swift` | orbital-census | hero total + ACTIVE/DEBRIS/EST. POSITION (DECAY omitted, see below) |
-| `ContextualFocusPanel` | `HUDOverlay.swift` | astra-hud-overlay | NAME / ALT / VEL / INCL |
-| `ClassificationLegend` | `HUDOverlay.swift` | astra-hud-overlay | color chip + code + live count + two-line plain-English description (320 pt wide) |
-| `SceneLabels` | `HUDOverlay.swift` | (new) | labels pinned to things in the 3D scene: gold ring + "ISS · CREWED" on the ISS, a marker + two lines on the geostationary belt (kept 260 pt clear of planets, moves only while faded out), each planet's name, distance and "true direction, shown closer". Fed every frame from `renderer(_:updateAtTime:)`, which projects scene points into HUD points (an offscreen snapshot projects in pixels, so it is scaled; the live `SCNView` is not). Hidden at `.minimal`. |
-| Footer | `HUDOverlay.swift` | (new) | two lines, 10 pt: what is shown (`trackingStatement`) and what is not to scale (`scaleStatement`) |
-| Focus reticle + scanline + grid | `HUDOverlay.swift` | astra-hud-overlay | low-opacity cinematic overlay |
-| `InfoCardView` (dossier) | `Components/InfoCardView.swift` | iss/starlink-dossier | type-colored accent border |
-| `FactOverlay` | `Components/FactOverlay.swift` | fact-* | glass card, cyan category tag |
-| `AmbientTicker` | `HUDOverlay.swift` | ambient-ticker | slim rotating census stat / fact one-liner |
-| `BootSequenceOverlay` | `HUDOverlay.swift` | boot-sequence | typed boot log, ~4s, fades into scene |
-| Configure sheet | `SettingsController.swift` | config-sheet | AppKit, sections PERFORMANCE/VISUALS/AUDIO/PRESETS |
+| `StatsPanel` (telemetry dashboard) | `Components/StatsPanel.swift` | orbital-census | hero total + colour-keyed ACTIVE / DEBRIS separated by a vertical hairline from EST. POSITION |
+| `ContextualFocusPanel` | `HUDOverlay.swift` | astra-hud-overlay | `TRACKING · ISS` with gold ring icon matching on-screen ISS marker (STATION / ALT / VEL / INCL) |
+| `ClassificationLegend` | `HUDOverlay.swift` | astra-hud-overlay | color chip + plain-English label + live count + two-line description (320 pt wide) |
+| `SceneLabels` | `HUDOverlay.swift` | (new) | thread-safe (projected on render thread, applied on main) floating callouts with dark scrim pills: gold ring + "ISS · CREWED" (auto-flips left near screen edge), geostationary belt (hidden in tight telephoto planetrise shots, kept clear of all corner panels), and Moon + planets with real distance + collision avoidance. Hidden at `.minimal`. |
+| Footer + bottom scrim | `HUDOverlay.swift` | (new) | dark vertical gradient scrim + two 10 pt lines: what is shown (`trackingStatement`) and what is not to scale (`scaleStatement`) |
+| `FactOverlay` | `Components/FactOverlay.swift` | fact-* | 440×72 glass card, cyan category tag, multiline wrapping, repeating cadence |
+| `AmbientTicker` | `HUDOverlay.swift` | ambient-ticker | dynamically centered slim rotating census stat / fact one-liner constrained between bottom panels |
+| `BootSequenceOverlay` | `HUDOverlay.swift` | boot-sequence | clean 1.8 s opening title card (honest subtitle, no fake boot log) |
+| Configure sheet | `SettingsController.swift` | config-sheet | AppKit, `Bundle(for:)` defaults, live-applies changes via notification; VISUALS / AUDIO / PRESETS |
 
 ### Data plumbing
 `SatelliteManager.OrbitalCensus` (in `Sources/Satellites/SatelliteManager.swift`) tallies counts per

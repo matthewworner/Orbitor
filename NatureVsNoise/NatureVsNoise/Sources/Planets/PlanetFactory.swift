@@ -1,7 +1,7 @@
 import SceneKit
 import ImageIO
 
-/// Texture-quality helper shared by Earth and the planets.
+/// Texture-quality helper shared by Earth, the Moon and the planets.
 enum PlanetFactory {
 
     /// Mipmapping + anisotropic filtering on every texture slot. Without it the 8K maps shimmer
@@ -22,51 +22,81 @@ enum PlanetFactory {
     }
 }
 
-/// The other seven planets, where they really are in Earth's sky.
+/// The Moon and the other seven planets, where they really are in Earth's sky.
 ///
-/// Bearings come from `Astro.geocentric` (JPL mean elements), so each planet sits on its true line
-/// of sight — strung along the ecliptic, Venus and Mercury never far from the Sun — and each is lit
-/// from its own true Sun direction, so phases are right (a crescent Venus is a crescent). Poles use
-/// the IAU orientations, so Saturn's rings open and close as they really do. Distance and size are
-/// a display scale — at true scale every planet would be sub-pixel: distance ∝ AU^0.42, radii
-/// picked to read on screen.
+/// Planet bearings come from `Astro.geocentric` (JPL mean elements) and the Moon from
+/// `Astro.moonGeocentricKm` (Astronomical Almanac), so each world sits on its true line of sight
+/// and is lit from its own true Sun direction (a crescent Venus or waxing crescent Moon shows its
+/// real phase). The Moon is tidally locked with its near side facing Earth; planet poles use IAU
+/// orientations, so Saturn's rings open and close as they really do. Distance and size use a display
+/// scale — at true scale every world would be sub-pixel.
 final class Planets {
+    enum World: Equatable {
+        case moon
+        case planet(Astro.Planet)
+
+        var displayName: String {
+            switch self {
+            case .moon: return "Moon"
+            case .planet(let p): return "\(p)".capitalized
+            }
+        }
+    }
+
     struct Body {
-        let planet: Astro.Planet
+        let world: World
         let framingRadius: Double     // display radius including rings, for the camera
-        let hours: Double             // sidereal rotation; negative = retrograde
+        let hours: Double             // sidereal rotation; 0 = tidally locked, negative = retrograde
         let node: SCNNode
         let spin: SCNNode
         let materials: [SCNMaterial]
+
+        /// True distance from Earth in km at `jd`.
+        func distanceKm(at jd: Double) -> Double {
+            switch world {
+            case .moon: return simd_length(Astro.moonGeocentricKm(jd: jd))
+            case .planet(let p): return simd_length(Astro.geocentric(p, jd: jd)) * Astro.kmPerAU
+            }
+        }
     }
 
     let node = SCNNode()
     private(set) var bodies: [Body] = []
 
-    /// In featuring order: texture, display radius, rotation (h), IAU north pole RA/Dec (°), rings.
-    private static let specs: [(Astro.Planet, String, Double, Double, Double, Double, Bool)] = [
-        (.jupiter, "jupiter_8k", 9.0, 9.925, 268.06, 64.50, false),
-        (.saturn, "saturn_8k", 7.6, 10.656, 40.59, 83.54, true),
-        (.mars, "mars_8k", 2.6, 24.62, 317.68, 52.89, false),
-        (.venus, "venus_8k", 3.2, -5832.5, 272.76, 67.16, false),
-        (.uranus, "uranus_8k", 4.6, -17.24, 257.31, -15.18, false),
-        (.neptune, "neptune_8k", 4.4, 16.11, 299.36, 43.46, false),
-        (.mercury, "mercury_8k", 1.6, 1407.6, 281.01, 61.41, false),
+    /// Display distance for the Moon in scene units (outside GEO at 13.2 and the wide camera at 36,
+    /// closer than Venus at ~63–120).
+    static let moonDisplayDistance = 56.0
+
+    /// In featuring order: world, texture, display radius, rotation (h), IAU north pole RA/Dec (°), rings.
+    private static let specs: [(World, String, Double, Double, Double, Double, Bool)] = [
+        (.planet(.jupiter), "jupiter_8k", 9.0, 9.925, 268.06, 64.50, false),
+        (.planet(.saturn), "saturn_8k", 7.6, 10.656, 40.59, 83.54, true),
+        (.moon, "moon_2k", 1.65, 0.0, 0.0, 90.0, false),
+        (.planet(.mars), "mars_8k", 2.6, 24.62, 317.68, 52.89, false),
+        (.planet(.venus), "venus_8k", 3.2, -5832.5, 272.76, 67.16, false),
+        (.planet(.uranus), "uranus_8k", 4.6, -17.24, 257.31, -15.18, false),
+        (.planet(.neptune), "neptune_8k", 4.4, 16.11, 299.36, 43.46, false),
+        (.planet(.mercury), "mercury_8k", 1.6, 1407.6, 281.01, 61.41, false),
     ]
 
     init(bundle: Bundle) {
         node.name = "Planets"
         let rad = Double.pi / 180
-        for (planet, texture, radius, hours, ra, dec, hasRings) in Self.specs {
-            let material = Self.material(Self.image(texture, bundle: bundle), shader: Self.sphereShader)
+        for (world, texture, radius, hours, ra, dec, hasRings) in Self.specs {
+            let texImage = Self.image(texture, bundle: bundle)
+                ?? (texture == "moon_2k" ? Self.image("moon_8k", bundle: bundle) : nil)
+            let shader = (world == .moon) ? Self.moonShader : Self.sphereShader
+            let material = Self.material(texImage, shader: shader)
             let sphere = SCNSphere(radius: radius)
             sphere.segmentCount = 96
             sphere.materials = [material]
             let spin = SCNNode(geometry: sphere)
 
-            let pole = Astro.scene(SIMD3(cos(dec * rad) * cos(ra * rad), cos(dec * rad) * sin(ra * rad), sin(dec * rad)))
             let tilt = SCNNode()
-            tilt.simdOrientation = simd_quatf(from: SIMD3(0, 1, 0), to: SIMD3<Float>(pole))
+            if case .planet = world {
+                let pole = Astro.scene(SIMD3(cos(dec * rad) * cos(ra * rad), cos(dec * rad) * sin(ra * rad), sin(dec * rad)))
+                tilt.simdOrientation = simd_quatf(from: SIMD3(0, 1, 0), to: SIMD3<Float>(pole))
+            }
             tilt.addChildNode(spin)
 
             var materials = [material]
@@ -80,26 +110,38 @@ final class Planets {
             }
 
             let body = SCNNode()
-            body.name = "\(planet)".capitalized
+            body.name = world.displayName
             body.addChildNode(tilt)
             node.addChildNode(body)
-            bodies.append(Body(planet: planet, framingRadius: framing, hours: hours, node: body, spin: spin,
+            bodies.append(Body(world: world, framingRadius: framing, hours: hours, node: body, spin: spin,
                                materials: materials))
         }
     }
 
-    /// Place, light and spin every planet for simulated date `jd`.
+    /// Place, light and orient the Moon and every planet for simulated date `jd`.
     func update(jd: Double) {
         let earth = Astro.heliocentric(nil, jd: jd)
+        let sunFromEarth = SIMD3<Float>(Astro.scene(Astro.sunDirectionECI(jd: jd)))
         let days = jd - 2451545.0
         for b in bodies {
-            let helio = Astro.heliocentric(b.planet, jd: jd)
-            b.node.simdPosition = SIMD3<Float>(Self.displayPosition(helio - earth))
-            let toSun = SIMD3<Float>(Astro.scene(simd_normalize(-helio)))
-            let sunDir = SCNVector3(toSun.x, toSun.y, toSun.z)
-            for m in b.materials { m.setValue(sunDir, forKey: "sunDir") }
-            let turns = (days * 24 / b.hours).truncatingRemainder(dividingBy: 1)
-            b.spin.simdEulerAngles = SIMD3(0, Float(turns * 2 * .pi), 0)
+            switch b.world {
+            case .moon:
+                let moonKm = Astro.moonGeocentricKm(jd: jd)
+                let dir = Astro.scene(simd_normalize(moonKm))
+                b.node.simdPosition = SIMD3<Float>(dir * Self.moonDisplayDistance)
+                // Tidally locked: SCNSphere maps texture centre (u = 0.5, lunar near side) to +Z.
+                b.node.simdLook(at: .zero, up: SIMD3(0, 1, 0), localFront: SIMD3(0, 0, 1))
+                let sunDir = SCNVector3(sunFromEarth.x, sunFromEarth.y, sunFromEarth.z)
+                for m in b.materials { m.setValue(sunDir, forKey: "sunDir") }
+            case .planet(let p):
+                let helio = Astro.heliocentric(p, jd: jd)
+                b.node.simdPosition = SIMD3<Float>(Self.displayPosition(helio - earth))
+                let toSun = SIMD3<Float>(Astro.scene(simd_normalize(-helio)))
+                let sunDir = SCNVector3(toSun.x, toSun.y, toSun.z)
+                for m in b.materials { m.setValue(sunDir, forKey: "sunDir") }
+                let turns = (days * 24 / b.hours).truncatingRemainder(dividingBy: 1)
+                b.spin.simdEulerAngles = SIMD3(0, Float(turns * 2 * .pi), 0)
+            }
         }
     }
 
@@ -110,7 +152,7 @@ final class Planets {
         return Astro.scene(geocentricAU / d) * 110 * pow(d, 0.42)
     }
 
-    /// The planet for camera loop `n`: cycles the ones far enough from the Sun to frame without glare.
+    /// The world for camera loop `n`: cycles the ones far enough from the Sun to frame without glare.
     func featured(loop n: Int, sun: SIMD3<Double>) -> Body? {
         let clear = bodies.filter { simd_dot(simd_normalize(SIMD3<Double>($0.node.simdPosition)), sun) < cos(25 * Double.pi / 180) }
         let pool = clear.isEmpty ? bodies : clear
@@ -119,7 +161,7 @@ final class Planets {
 
     // MARK: - Materials
 
-    /// Lit by the planet's own Sun direction, not the scene light (which points from Earth's Sun).
+    /// Lit by the body's own Sun direction, not the scene light (which points from Earth's Sun).
     private static let sphereShader = """
     #pragma arguments
     float3 sunDir;
@@ -127,6 +169,18 @@ final class Planets {
     float3 L = normalize((scn_frame.viewTransform * float4(sunDir, 0.0)).xyz);
     float ndl = dot(_surface.normal, L);
     _surface.diffuse.rgb *= smoothstep(-0.05, 0.15, ndl) * (0.45 + 0.55 * saturate(ndl));
+    """
+
+    /// Same solar phase lighting as the planets, plus a subtle Earthshine floor so the unlit side
+    /// of a crescent Moon remains faintly visible against space.
+    private static let moonShader = """
+    #pragma arguments
+    float3 sunDir;
+    #pragma body
+    float3 L = normalize((scn_frame.viewTransform * float4(sunDir, 0.0)).xyz);
+    float ndl = dot(_surface.normal, L);
+    float sunlit = smoothstep(-0.05, 0.15, ndl) * (0.45 + 0.55 * saturate(ndl));
+    _surface.diffuse.rgb *= 0.035 + 0.965 * sunlit;
     """
 
     /// Rings scatter light from either face; dim when the Sun is edge-on to them.
@@ -174,8 +228,8 @@ final class Planets {
         return node
     }
 
-    /// Planets are at most a few hundred pixels across: a 2K decode is plenty and keeps seven maps
-    /// at ~60 MB of GPU memory instead of ~1.2 GB for the 8K originals.
+    /// Worlds are at most a few hundred pixels across: a 2K decode is plenty and keeps eight maps
+    /// at ~70 MB of GPU memory instead of ~1.4 GB for the 8K originals.
     private static func image(_ name: String, bundle: Bundle) -> CGImage? {
         guard let url = bundle.url(forResource: name, withExtension: "jpg") ?? bundle.url(forResource: name, withExtension: "png"),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }

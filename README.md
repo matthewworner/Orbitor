@@ -8,7 +8,7 @@
 
 ### [⬇ Download for Mac (NatureVsNoise.saver.zip)](https://github.com/matthewworner/Orbitor/releases/latest/download/NatureVsNoise.saver.zip)
 
-macOS 13 Ventura or later · 38 MB · signed and notarised by Apple
+macOS 13 Ventura or later · 30 MB · signed and notarised by Apple
 
 1. **Unzip it.** Double-click the downloaded zip (Safari unzips it for you). You get
    `NatureVsNoise.saver`.
@@ -35,8 +35,8 @@ it uses the copy of the catalogue that comes inside it.
 
 | | |
 |:---:|:---:|
-| ![Night side of Earth inside the swarm, with the ISS marked](docs/screenshots/night-side.jpg) | ![Saturn and Neptune rising over the swarm, each with its real distance](docs/screenshots/saturn-neptune.jpg) |
-| The night side, city lights, the swarm and the ISS | Saturn and Neptune, in their real direction tonight |
+| ![The Moon in its real waxing-crescent phase with Earthshine rising over Earth and the satellite swarm](docs/screenshots/moonrise.jpg) | ![Saturn and Neptune rising over the swarm, each with its real distance](docs/screenshots/saturn-neptune.jpg) |
+| The Moon (real phase + Earthshine) rising over the swarm | Saturn and Neptune, in their real direction tonight |
 
 - **Every catalogued object still in orbit.** 18,483 fly their published orbits from CelesTrak,
   refreshed every couple of hours. 15,925 more have no public orbit, so they are placed from the
@@ -49,14 +49,15 @@ it uses the copy of the catalogue that comes inside it.
 - **The real sky, in real time.** It starts at the actual date and time: Earth turned the right
   way, the Sun where it really is, day and night where they really are. Then the clock runs
   100× faster.
-- **The planets where they really are,** each lit from its own side, so a crescent Venus is a
-  crescent and Saturn's rings tilt as they really do right now.
-- **A slow camera loop** of about four minutes: dusk, sunrise through the swarm, a planet rising
-  over Earth (a different one each time), over the pole, and a wide view out to the
+- **The Moon and planets where they really are,** each lit from its own side, so a crescent Moon
+  or Venus is a crescent (with the Moon tidally locked to Earth) and Saturn's rings tilt as they
+  really do right now.
+- **A slow camera loop** of about four minutes: dusk, sunrise through the swarm, the Moon or a
+  planet rising over Earth (a different one each time), over the pole, and a wide view out to the
   geostationary ring.
 - **A display that explains itself:** the counts, a colour key that says what each colour is, labels
-  on the ISS, the geostationary belt and each planet (with its real distance), the time shown and
-  its 100× speed, and a footer saying what is not to scale.
+  on the ISS, the geostationary belt, the Moon and each planet (with real distances), the time shown
+  and its 100× speed, and a footer saying what is not to scale.
   It runs smoothly: all 34,408 objects move on the graphics chip for about 30% of one CPU core.
 
 <details>
@@ -105,10 +106,10 @@ cd NatureVsNoise
 swift test
 ```
 
-The Foundation-only surface (orbital maths, planet ephemeris, TLE and catalogue parsing, satellite
-classification, the shared download slot, FeatureFlags) is exposed as a SwiftPM library: 35 / 35
-pass. SwiftPM can't compile the AppKit / ScreenSaver surface, so SceneKit and Metal paths are checked
-with the preview harness above.
+The Foundation-only surface (orbital maths, Moon & planet ephemeris, TLE and catalogue parsing,
+satellite classification, the shared download slot, FeatureFlags) is exposed as a SwiftPM library:
+39 / 39 pass. SwiftPM can't compile the AppKit / ScreenSaver surface, so SceneKit and Metal paths
+are checked with the preview harness above.
 
 ### Releasing
 
@@ -121,18 +122,19 @@ NatureVsNoise/
 ├── NatureVsNoise.xcodeproj
 ├── Package.swift                 # SwiftPM manifest for `swift test`
 ├── 8K/                           # Textures + TLE data
-│   ├── earth_8k_day.jpg          # Planet textures
+│   ├── earth_8k_day.jpg          # Earth, Moon and planet textures
+│   ├── moon_2k.jpg
 │   ├── jupiter_8k.jpg
-│   ├── ... (14 total textures)
+│   ├── ... (12 bundled textures)
 │   ├── tle_snapshot.json          # Full catalogue snapshot (offline floor)
 │   └── active_satellites.tle      # Last-resort fallback (14 satellites)
 ├── NatureVsNoise/
 │   ├── Info.plist                # Bundle config (NSPrincipalClass)
 │   ├── Resources/
-│   │   ├── Audio/                # Ambient + Saturn audio (ambient_solar_wind.mp3, planet_saturn.wav)
+│   │   ├── Audio/                # Saturn radio audio (planet_saturn.wav, NASA/JPL Cassini)
 │   │   ├── Data/                 # Educational facts, satellite database
 │   │   ├── Models/               # 3D satellite models (.scn)
-│   │   └── thumbnail.png         # Preview image
+│   │   └── thumbnail.png / @2x   # System Settings preview tile
 │   └── Sources/
 │       ├── NatureVsNoiseView.swift    # Main ScreenSaverView
 │       ├── FeatureFlags.swift         # User settings
@@ -190,13 +192,13 @@ objects: [docs/STITCH_PROMPTS.md](docs/STITCH_PROMPTS.md), `docs/stitch-base/`.
 
 | Metric | Status |
 |--------|--------|
-| Version | 1.3.2 (MARKETING_VERSION in `NatureVsNoise.xcodeproj`) |
-| Build | ✅ SUCCEEDED (Release, arm64) |
-| Tests | 35 / 35 pass (`swift test` from `NatureVsNoise/`) |
+| Version | 1.3.3 (MARKETING_VERSION in `NatureVsNoise.xcodeproj`) |
+| Build | ✅ SUCCEEDED (Release, universal arm64 + x86_64) |
+| Tests | 39 / 39 pass (`swift test` from `NatureVsNoise/`) |
 | Code Signing | Developer ID + notarised for releases; Apple Development for local builds |
-| Textures | 14 files, 69MB |
-| TLE Data | Full catalogue snapshot bundled (18,483 orbits + 34,391 catalogue rows, 2026-12-05) |
-| Audio | Saturn (NASA/JPL) bundled, off by default; no ambient bed since 1.3.1 |
+| Textures | 12 bundled files (~29 MB total, unused starfield/sun textures dropped) |
+| TLE Data | Full catalogue snapshot bundled (18,450+ orbits + 34,400+ catalogue rows, 2026-12-12) |
+| Audio | Saturn (NASA/JPL Cassini) bundled, off by default; fades in when Saturn rises |
 
 ## License
 

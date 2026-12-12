@@ -14,11 +14,14 @@ import SceneKit
 final class SatelliteRenderer {
 
     let node = SCNNode()
+    private let lock = NSLock()
     /// Simulated JD the orbits were advanced to; the shader's `simTime` counts seconds from here.
-    private(set) var referenceJD: Double = 0
+    private var _referenceJD: Double = 0
+    var referenceJD: Double { lock.withLock { _referenceJD } }
     private(set) var renderedCount = 0
     /// ISS (ZARYA) orbit, for the HUD readout and the highlighted path.
-    private(set) var iss: KeplerOrbit?
+    private var _iss: KeplerOrbit?
+    var iss: KeplerOrbit? { lock.withLock { _iss } }
 
     private var materials: [SCNMaterial] = []
 
@@ -50,8 +53,7 @@ final class SatelliteRenderer {
                  classify: (SatelliteManager.Satellite) -> SatelliteClass,
                  referenceJD jd: Double,
                  pixelScale: CGFloat) {
-        referenceJD = jd
-        iss = nil
+        var foundISS: KeplerOrbit?
 
         var normals: [SIMD3<Float>] = [], tangents: [SIMD4<Float>] = [], uvs: [SIMD2<Float>] = []
         var lags: [SIMD4<Float>] = []                                        // colour.x: 0 = now, 1 = tail
@@ -61,7 +63,7 @@ final class SatelliteRenderer {
         for sat in satellites {
             guard let orbit = KeplerOrbit(sat, referenceJD: jd) else { continue }
             let cls = classify(sat)
-            if sat.name.uppercased().contains("ZARYA") { iss = orbit }
+            if sat.name.uppercased().contains("ZARYA") { foundISS = orbit }
             let head = UInt32(normals.count)
             for lag: Float in [0, 1] {
                 normals.append(SIMD3<Float>(orbit.p))
@@ -75,7 +77,15 @@ final class SatelliteRenderer {
             maxReach = max(maxReach, simd_length(orbit.p) * (1 + orbit.e) + simd_length(orbit.q))
         }
         renderedCount = normals.count / 2
-        guard renderedCount > 0 else { node.geometry = nil; return }
+        guard renderedCount > 0 else {
+            lock.withLock {
+                _referenceJD = jd
+                _iss = nil
+                materials = []
+            }
+            node.geometry = nil
+            return
+        }
 
         // Positions only feed SceneKit's bounds; the shader overwrites them. The colour source carries
         // each vertex's lag in; the shader writes sunlit/shadowed brightness out.
@@ -89,27 +99,32 @@ final class SatelliteRenderer {
         ]
 
         var elements: [SCNGeometryElement] = []
-        materials = []
+        var newMaterials: [SCNMaterial] = []
         for order in groups.keys.sorted() {
             let (cls, heads, streaks) = groups[order]!
             let style = Self.style(cls)
             elements.append(SCNGeometryElement(indices: streaks, primitiveType: .line))
-            materials.append(Self.material(color: cls.hudColor, boost: style.boost * style.streak))
+            newMaterials.append(Self.material(color: cls.hudColor, boost: style.boost * style.streak))
             let dots = SCNGeometryElement(indices: heads, primitiveType: .point)
             dots.pointSize = style.size
             dots.minimumPointScreenSpaceRadius = style.minRadius * pixelScale
             dots.maximumPointScreenSpaceRadius = style.maxRadius * pixelScale
             elements.append(dots)
-            materials.append(Self.material(color: cls.hudColor, boost: style.boost))
+            newMaterials.append(Self.material(color: cls.hudColor, boost: style.boost))
         }
 
         let geometry = SCNGeometry(sources: sources, elements: elements)
-        geometry.materials = materials
+        geometry.materials = newMaterials
         let r = Float(min(maxReach, 400))
         geometry.boundingBox = (SCNVector3(-r, -r, -r), SCNVector3(r, r, r))
+        lock.withLock {
+            _referenceJD = jd
+            _iss = foundISS
+            materials = newMaterials
+        }
         node.geometry = geometry
         node.childNodes.forEach { $0.removeFromParentNode() }
-        if let iss { node.addChildNode(Self.orbitPath(iss, color: SatelliteClass.iss.hudColor)) }
+        if let foundISS { node.addChildNode(Self.orbitPath(foundISS, color: SatelliteClass.iss.hudColor)) }
     }
 
     /// Debris first, ISS last, so the brightest objects draw on top.
@@ -127,9 +142,10 @@ final class SatelliteRenderer {
 
     /// `simJD` is the simulated date; `sun` the unit vector to the Sun in scene space.
     func update(simJD: Double, sun: SIMD3<Float>) {
-        let t = NSNumber(value: Float((simJD - referenceJD) * 86400))
+        let (refJD, mats) = lock.withLock { (_referenceJD, materials) }
+        let t = NSNumber(value: Float((simJD - refJD) * 86400))
         let s = SCNVector3(sun.x, sun.y, sun.z)
-        for m in materials {
+        for m in mats {
             m.setValue(t, forKey: "simTime")
             m.setValue(s, forKey: "sunDir")
         }
