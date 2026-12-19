@@ -1,0 +1,187 @@
+<!doctype html>
+<!-- EVERYTHING IN ORBIT · TikTok overlay for one episode (?ep=1…5). Draws only the captions on a
+     transparent 1080x1920 canvas; render.mjs lays them over the screensaver footage. Add ?t=6 to
+     freeze a frame. renderFrame(t) is a pure function of time, so renders are frame-exact. -->
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: JBM; font-weight: 400; src: url('../../NatureVsNoise/8K/JetBrainsMono-Regular.ttf'); }
+  @font-face { font-family: JBM; font-weight: 700; src: url('../../NatureVsNoise/8K/JetBrainsMono-Bold.ttf'); }
+  html, body { margin: 0; background: #000; }
+  canvas { display: block; width: 540px; height: 960px; background: #0a1020; }
+</style>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script src="episodes.js"></script>
+<script>
+const W = 1080, H = 1920, DUR = 14, END = 10.4;
+const C = { ink: '#050A14', cyan: '#00D4FF', red: '#FF4D5E', gold: '#FFD23F', white: '#FFFFFF', muted: '#A9BBD0' };
+const SANS = '"SF Pro Display", -apple-system, system-ui, "Helvetica Neue", Arial, sans-serif';
+const MONO = 'JBM, "SF Mono", Menlo, monospace';
+const ep = Number(new URLSearchParams(location.search).get('ep') || 1);
+const E = EPISODES[ep - 1];
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const easeOut = u => 1 - Math.pow(1 - clamp(u), 3);
+const easeInOut = u => { u = clamp(u); return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; };
+function spring(t, zeta = 0.5, f = 2.4) {
+  if (t <= 0) return 0;
+  const w = 2 * Math.PI * f, wd = w * Math.sqrt(1 - zeta * zeta);
+  return 1 - Math.exp(-zeta * w * t) * (Math.cos(wd * t) + (zeta * w / wd) * Math.sin(wd * t));
+}
+const fmt = n => Math.round(n).toLocaleString('en-US');
+
+function rrect(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath(); ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function text(str, x, y, size, color, o = {}) {
+  const font = sz => { ctx.font = `${o.weight || (o.mono ? 700 : 900)} ${sz}px ${o.mono ? MONO : SANS}`; ctx.letterSpacing = (o.kern ?? (o.mono ? 2 : -sz * 0.03)) + 'px'; };
+  font(size);
+  if (o.maxW) { const w = ctx.measureText(str).width; if (w > o.maxW) { size *= o.maxW / w; font(size); } }
+  ctx.textAlign = o.align || 'left'; ctx.textBaseline = 'alphabetic';
+  if (o.glow) { ctx.shadowColor = o.glow; ctx.shadowBlur = size * 0.5; }
+  if (o.shadow !== false) { ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillText(str, x + size * 0.04, y + size * 0.05); }
+  ctx.fillStyle = color; ctx.fillText(str, x, y);
+  ctx.shadowBlur = 0; ctx.letterSpacing = '0px';
+  return ctx.measureText(str).width;
+}
+// A glass chip like the screensaver's HUD panels: dark fill, coloured hairline, mono text.
+function chip(x, y, str, color, a, o = {}) {
+  if (a <= 0.01) return;
+  const size = o.size || 30;
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.font = `700 ${size}px ${MONO}`; ctx.letterSpacing = '1.5px';
+  const w = ctx.measureText(str).width + size * 1.6 + (o.dot ? size : 0), h = size * 2.1;
+  const x0 = o.align === 'center' ? x - w / 2 : x;
+  ctx.translate(0, (1 - a) * 18);
+  rrect(x0, y - h / 2, w, h, 14); ctx.fillStyle = 'rgba(5,10,20,0.82)'; ctx.fill();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = color; ctx.stroke();
+  if (o.dot) { ctx.beginPath(); ctx.arc(x0 + size * 0.95, y, size * 0.26, 0, 7); ctx.fillStyle = color; ctx.fill(); }
+  ctx.fillStyle = o.fg || C.white; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(str, x0 + size * 0.8 + (o.dot ? size : 0), y + size * 0.05);
+  ctx.letterSpacing = '0px'; ctx.restore();
+}
+function scrims(dim) {
+  let g = ctx.createLinearGradient(0, 0, 0, 760);
+  g.addColorStop(0, 'rgba(5,10,20,0.82)'); g.addColorStop(1, 'rgba(5,10,20,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, 760);
+  g = ctx.createLinearGradient(0, 1180, 0, H);
+  g.addColorStop(0, 'rgba(5,10,20,0)'); g.addColorStop(1, 'rgba(5,10,20,0.9)');
+  ctx.fillStyle = g; ctx.fillRect(0, 1180, W, H - 1180);
+  if (dim > 0) { ctx.fillStyle = `rgba(5,10,20,${0.74 * dim})`; ctx.fillRect(0, 0, W, H); }
+}
+function badge() {
+  ctx.font = `700 20px ${MONO}`; ctx.letterSpacing = '2px';
+  const label = 'EVERYTHING IN ORBIT', w = ctx.measureText(label).width + 66;
+  rrect(68, 140, w, 46, 23); ctx.fillStyle = 'rgba(5,10,20,0.85)'; ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = C.cyan; ctx.stroke();
+  ctx.beginPath(); ctx.arc(94, 163, 7, 0, 7); ctx.fillStyle = C.cyan; ctx.fill();
+  ctx.letterSpacing = '0px';
+  text(label, 112, 171, 20, C.cyan, { mono: true, shadow: false });
+  text(`EP ${String(ep).padStart(2, '0')} / ${E.tag}`, 1012, 171, 20, C.white, { mono: true, align: 'right' });
+}
+// Stacked hook words, each springing up into place; gone before the facts arrive.
+function hook(t) {
+  const out = easeInOut((t - E.hookOut) / 0.45);
+  let y = 330;
+  E.hook.forEach((line, i) => {
+    const s = spring(t - 0.15 - i * 0.14);
+    const size = line.size || 124;
+    y += size * 1.02;
+    if (s <= 0.001) return;
+    ctx.save(); ctx.globalAlpha = clamp(s * 1.4) * (1 - out);
+    ctx.translate(0, (1 - s) * 70 - out * 60);
+    text(line.text, 68, y, size, line.color || C.white, { maxW: 944, glow: line.color ? line.color + '88' : null });
+    ctx.restore();
+  });
+}
+// Big count from 0 that eases out onto the real number.
+function counter(t, c) {
+  const u = easeOut((t - c.t0) / (c.t1 - c.t0)), a = clamp((t - c.t0) / 0.3) * (1 - clamp((t - END + 0.3) / 0.3));
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a;
+  text(fmt(c.to * u), 540, c.y, c.size || 168, c.color || C.cyan, { mono: true, align: 'center', kern: -4, glow: (c.color || C.cyan) + '99' });
+  text(c.label, 540, c.y + 66, 30, C.white, { mono: true, align: 'center', weight: 400 });
+  ctx.restore();
+}
+// Two bars racing to their real lengths: the comparison is the story.
+function bars(t, b) {
+  const a = clamp((t - b.t0) / 0.3) * (1 - clamp((t - END + 0.3) / 0.3));
+  if (a <= 0) return;
+  const max = Math.max(...b.rows.map(r => r.value));
+  ctx.save(); ctx.globalAlpha = a;
+  b.rows.forEach((r, i) => {
+    const y = b.y + i * 190, u = easeOut((t - b.t0 - 0.25 - i * 0.35) / 1.6), wFull = 944 * r.value / max;
+    text(r.label, 68, y, 34, C.white, { mono: true });
+    text(fmt(r.value * u), 1012, y, 52, r.color, { mono: true, align: 'right', kern: -1 });
+    rrect(68, y + 26, 944, 46, 10); ctx.fillStyle = 'rgba(5,10,20,0.7)'; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(169,187,208,0.35)'; ctx.stroke();
+    if (u > 0.01) { rrect(68, y + 26, wFull * u, 46, 10); ctx.fillStyle = r.color; ctx.shadowColor = r.color; ctx.shadowBlur = 24; ctx.fill(); ctx.shadowBlur = 0; }
+  });
+  ctx.restore();
+}
+function chips(t) {
+  for (const c of E.chips || []) {
+    const a = easeOut((t - c.t) / 0.35) * (1 - clamp((t - END + 0.3) / 0.3));
+    chip(c.x ?? 68, c.y, c.text, c.color || C.cyan, a, { dot: true, size: c.size || 30, align: c.align });
+  }
+}
+// Decorative tape under TikTok's caption area: the live counts, scrolling slowly.
+function tape(t) {
+  const str = '34,431 OBJECTS IN ORBIT  ✦  16,977 WORKING  ✦  17,454 DEBRIS  ✦  11,158 STARLINK  ✦  ';
+  ctx.save(); ctx.globalAlpha = 0.55;
+  ctx.font = `700 22px ${MONO}`; ctx.letterSpacing = '3px';
+  const w = ctx.measureText(str).width, x0 = -((t * 60) % w);
+  ctx.fillStyle = C.muted; ctx.textBaseline = 'middle';
+  for (let x = x0; x < W; x += w) ctx.fillText(str, x, 1830);
+  ctx.restore();
+}
+function endCard(t) {
+  const s1 = spring(t - END - 0.2), s2 = spring(t - END - 0.55), s3 = spring(t - END - 0.9);
+  ctx.save(); ctx.globalAlpha = clamp(s1);
+  ctx.translate(0, (1 - s1) * 60);
+  text('NATURE', 540, 640, 150, C.white, { align: 'center' });
+  text('vs NOISE', 540, 790, 150, C.cyan, { align: 'center', glow: C.cyan + '88' });
+  ctx.restore();
+  ctx.save(); ctx.globalAlpha = clamp(s2);
+  text('A free screensaver for Mac.', 540, 900, 44, C.white, { align: 'center', weight: 700, kern: -0.5 });
+  text('Every object in orbit, from live data.', 540, 960, 34, C.muted, { align: 'center', weight: 600, kern: -0.3 });
+  ctx.restore();
+  chip(540, 1110, 'LINK IN CAPTION', C.gold, clamp(s3), { size: 46, align: 'center', fg: C.gold });
+  chip(540, 1260, E.next, C.cyan, clamp(spring(t - END - 1.25)), { size: 28, align: 'center' });
+  ctx.save(); ctx.globalAlpha = clamp(spring(t - END - 1.5)) * 0.85;
+  text('Orbits: CelesTrak public catalogue, Dec 2026.', 540, 1440, 26, C.muted, { mono: true, align: 'center', weight: 400 });
+  ctx.restore();
+}
+function renderFrame(t) {
+  ctx.clearRect(0, 0, W, H);
+  scrims(easeInOut((t - END) / 0.6));
+  badge();
+  hook(t);
+  if (E.counter) counter(t, E.counter);
+  if (E.bars) bars(t, E.bars);
+  chips(t);
+  if (t >= END) endCard(t);
+  tape(t);
+}
+// Sound: a low bed under everything, then foley that follows what moves.
+window.DUR = DUR;
+window.EVENTS = [{ t: 0, type: 'drone', dur: DUR },
+  ...E.hook.map((_, i) => ({ t: 0.15 + i * 0.14, type: 'whoosh', dur: 0.35 })),
+  { t: E.hookOut, type: 'swipe', dur: 0.4 },
+  ...(E.counter ? Array.from({ length: 14 }, (_, i) => ({ t: E.counter.t0 + (E.counter.t1 - E.counter.t0) * (1 - Math.pow(1 - i / 14, 2)), type: 'tick' })).concat([{ t: E.counter.t1 - 0.1, type: 'thump' }]) : []),
+  ...(E.bars ? E.bars.rows.map((_, i) => ({ t: E.bars.t0 + 0.25 + i * 0.35, type: 'swipe', dur: 1.2 })).concat([{ t: E.bars.t0 + 2, type: 'thump' }]) : []),
+  ...(E.chips || []).map(c => ({ t: c.t, type: 'pop' })),
+  { t: END + 0.2, type: 'thump' }, { t: END + 0.9, type: 'sparkle' }];
+window.renderFrame = renderFrame;
+document.fonts.load('700 20px JBM').then(() => document.fonts.load('400 20px JBM')).then(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.has('capture')) return;
+  if (q.has('t')) return renderFrame(Number(q.get('t')));
+  const t0 = performance.now();
+  const loop = () => { renderFrame(((performance.now() - t0) / 1000) % DUR); requestAnimationFrame(loop); };
+  loop();
+});
+</script>

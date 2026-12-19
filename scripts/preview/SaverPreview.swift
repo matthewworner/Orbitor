@@ -10,6 +10,7 @@
 import AppKit
 import ScreenSaver
 import SceneKit
+import SpriteKit
 
 let args = CommandLine.arguments
 guard args.count >= 3 else {
@@ -69,6 +70,32 @@ func capture() {
     try? png.write(to: outDir.appendingPathComponent(name))
     print(String(format: "t=%5.1fs  %@", t, name))
     shot += 1
+}
+
+// Video mode (NVN_VIDEO_FPS=60): after the catalogue loads, step the saver's capture clock one frame at
+// a time and write frame_00000.png… for `seconds`, so motion is smooth whatever a snapshot costs.
+// NVN_VIDEO_HUD=0 hides the HUD (for footage that gets its own captions).
+if let fps = Double(ProcessInfo.processInfo.environment["NVN_VIDEO_FPS"] ?? "") {
+    let hideHUD = ProcessInfo.processInfo.environment["NVN_VIDEO_HUD"] == "0"
+    // A timer, not a loop, so the main queue drains between frames and the HUD keeps updating.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { MainActor.assumeIsolated {
+        guard let scn = findSCNView(view) else { print("❌ no SCNView"); exit(1) }
+        let frames = Int(seconds * fps)
+        var f = 0
+        Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { _ in MainActor.assumeIsolated {
+            guard f < frames else { view.stopAnimation(); exit(0) }
+            autoreleasepool {
+                view.setValue(Double(f) / fps, forKey: "captureTime")
+                if hideHUD { scn.overlaySKScene = nil }
+                guard let cg = scn.snapshot().cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+                let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
+                try? png?.write(to: outDir.appendingPathComponent(String(format: "frame_%05d.png", f)))
+            }
+            if f % 120 == 0 { print("frame \(f)/\(frames)") }
+            f += 1
+        } }
+    } }
+    app.run()
 }
 
 // First frame after setup settles, then on the interval.

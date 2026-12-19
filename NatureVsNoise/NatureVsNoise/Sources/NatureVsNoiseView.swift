@@ -36,7 +36,11 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
     /// Seconds to skip into the camera loop — set only by scripts/preview to jump to a given shot.
     private let directorOffset = Double(ProcessInfo.processInfo.environment["NVN_DIRECTOR_OFFSET"] ?? "")
         ?? CameraDirector.opening
-    private var simJD: Double { startJD + (CACurrentMediaTime() - startMediaTime) * timeScale / 86400 }
+    private var simJD: Double { startJD + (now() - startMediaTime) * timeScale / 86400 }
+    /// Seconds since start, set only by scripts/preview when filming video, so each frame lands on an
+    /// exact time instead of whenever the snapshot happens to run. Negative = use the real clock.
+    @objc var captureTime: Double = -1
+    private func now() -> Double { captureTime >= 0 ? startMediaTime + captureTime : CACurrentMediaTime() }
 
     // MARK: - Diagnostic State
     private var isFullScreenMode: Bool = false
@@ -598,7 +602,7 @@ class NatureVsNoiseView: ScreenSaverView, SCNSceneRendererDelegate {
         swarm.update(simJD: jd, sun: sunF)
         planets?.update(jd: jd)
 
-        let t = CACurrentMediaTime() - startMediaTime + directorOffset
+        let t = now() - startMediaTime + directorOffset
         var sky = CameraDirector.Sky(sun: sun)
         let loop = Int((t / CameraDirector.loopLength).rounded(.down))
         if loop != featuredLoop {                // a new planet each loop, picked away from its shot
